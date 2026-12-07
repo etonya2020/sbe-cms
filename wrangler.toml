@@ -18,7 +18,7 @@ run_worker_first = ["/api/*", "/c/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "sbe-cms-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"   # from: npx wrangler d1 create sbe-cms-db
+database_id = "e4c3efd3-50d1-4e22-a159-f06b14650757"   # from: npx wrangler d1 create sbe-cms-db
 migrations_dir = "migrations"
 
 # Email for "Forgot password?" on the platform control panel (optional). Turn it on in three steps, then remove the # signs:
