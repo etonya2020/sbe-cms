@@ -1,0 +1,19 @@
+{
+  "name": "sbe-cms",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Small Business Enterprise and Chama Management System: chama, rental, projects and household accounts, casual-worker attendance, petty cash, procurement, assets and integrated accounts on Cloudflare Workers + D1.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "npm run build && wrangler d1 migrations apply DB --local && wrangler dev",
+    "deploy": "npm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "test": "node --no-warnings test/run.mjs",
+    "standalone": "npm run build && node scripts/build-standalone.mjs",
+    "local": "npm run build && node --no-warnings local/server.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

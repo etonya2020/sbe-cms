@@ -1,0 +1,33 @@
+name = "sbe-cms"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+
+# Your own domain (free plan): after the first deploy, remove the # at the start of the next line, save, and upload again.
+# routes = [{ pattern = "business.ettylinks-tech.co.ke", custom_domain = true }]
+
+# Edition: this deployment is the Small Business Enterprise and Chama Management System.
+[vars]
+EDITION = "sbe"
+
+# The static app (public/) is served by Cloudflare; /api/* and /c/* run the Worker (tenant lookup).
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/c/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sbe-cms-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"   # from: npx wrangler d1 create sbe-cms-db
+migrations_dir = "migrations"
+
+# Email for "Forgot password?" on the platform control panel (optional). Turn it on in three steps, then remove the # signs:
+#  1. Cloudflare dashboard > your domain > Email > Email Routing > Enable.
+#  2. Same page > Destination addresses > add the developer's email and click the link Cloudflare sends there.
+#  3. Remove the # from the lines below and set the two addresses.
+# [[send_email]]
+# name = "SEND_EMAIL"
+#
+# OWNER_EMAIL (add under the [vars] heading above)
+# OWNER_EMAIL = "ettylinks.dev@gmail.com"          # the developer's own email: reset links go only here
+# MAIL_FROM = "noreply@ettylinks-tech.co.ke"       # any address on the domain that has Email Routing on
