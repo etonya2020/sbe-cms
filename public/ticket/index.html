@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Check a voucher or receipt</title><meta name="robots" content="noindex"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#F2F4F9;--surface:#fff;--ink:#0A0A0A;--ink2:#4A5468;--line:#D5DAE5;--navy:#0B2A5B;--gold:#B8860B;--bad:#B0281F;--ok:#1B7443}
+@media (prefers-color-scheme:dark){:root{--bg:#060B18;--surface:#0E1830;--ink:#F1F3F8;--ink2:#A4AEC4;--line:#222F4F;--navy:#E0AC1B;--gold:#E0AC1B;--bad:#F28E84;--ok:#5ECB8C}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;text-align:center}
+.wrap{max-width:820px;margin:0 auto}
+h1{font-size:22px;margin:6px 0;color:var(--navy)}h2{font-size:17px;margin:0 0 8px;color:var(--navy)}
+.card{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--gold);border-radius:10px;padding:16px;margin:14px 0}
+label{display:block;text-align:left;font-weight:600;margin:10px 0 4px}
+input{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.orbit{display:inline-block;position:relative;width:30px;height:30px;vertical-align:middle;margin-right:8px;flex:none}.orbit:before{content:'';position:absolute;inset:4px;border:1px dashed var(--gold,#B8860B);border-radius:50%;opacity:.6}.orbit:after{content:'';position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--gold,#B8860B)}.orbit i{position:absolute;inset:0;animation:orb 4s linear infinite}.orbit i img{position:absolute;left:50%;top:0;width:14px;height:14px;margin-left:-7px;border-radius:50%;animation:orbc 4s linear infinite}@keyframes orb{to{transform:rotate(360deg)}}@keyframes orbc{to{transform:rotate(-360deg)}}@media (prefers-reduced-motion:reduce){.orbit i,.orbit i img{animation:none}}@media print{.orbit{display:none}}
+button{font:inherit;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid var(--navy);background:var(--surface);color:var(--navy);cursor:pointer;margin:6px 3px}
+button.p{background:var(--navy);color:#fff}@media (prefers-color-scheme:dark){button.p{color:#0A0A0A}}
+button[aria-pressed=true]{background:var(--navy);color:#fff}
+.err{color:var(--bad);min-height:1.2em;margin-top:8px}
+table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:6px;border-bottom:1px solid var(--line)}th{color:var(--ink2);font-size:12px;text-transform:uppercase}
+td.n,th.n{text-align:right}
+small,.sub{color:var(--ink2)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0}.tiles div{border:1px solid var(--line);border-radius:8px;padding:8px}.tiles b{font-size:18px;display:block}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;border:1px solid var(--line);font-size:12px}
+footer{margin:26px 0 10px;border-top:3px solid var(--gold);padding-top:8px;color:var(--ink2);font-size:12px}
+a{color:var(--navy);font-weight:600}
+@media print{body{background:#fff;color:#000}button,.noprint{display:none!important}.card{border:1px solid #888}}
+
+.cand{display:block;text-align:left;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;cursor:pointer}
+.cand input{width:auto;margin-right:8px}.cand:has(input:checked){border-color:var(--gold);background:var(--bg)}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:10px 0;padding:8px 12px;text-align:left}legend{font-weight:700;color:var(--navy);padding:0 6px}
+.win{font-weight:700;color:var(--ok)}
+
+.res{border-radius:10px;padding:16px;margin:14px 0;border:2px solid var(--line)}.res h2{font-size:24px;margin:0 0 6px}
+.res.ok{border-color:var(--ok)}.res.ok h2{color:var(--ok)}.res.bad{border-color:var(--bad)}.res.bad h2{color:var(--bad)}
+</style></head><body><div class="wrap">
+<h1 id="org">Check a voucher or receipt</h1><div class="sub">Scan the QR code on the document, or type its number below.</div>
+<div id="main"><div class="card"><h2>Checking…</h2></div></div>
+<div class="card noprint"><form id="f"><label for="q">Receipt number or voucher code</label><input id="q" autocomplete="off" placeholder="Type the code printed under the QR"><button class="p" type="submit">Check</button></form><p class="sub" style="font-size:12px">For privacy, receipts are checked with the long code in their QR. A receipt number alone cannot be looked up here.</p></div>
+<footer id="foot">Developed by: ettylinks.dev@gmail.com | Contact: +254786317916 / +254726960303</footer></div>
+<script>
+(function(){
+var q=new URLSearchParams(location.search),slug=(q.get('c')||'').toLowerCase().replace(/[^a-z0-9-]/g,''),H={'content-type':'application/json'};if(slug)H['x-tenant']=slug;
+var $=function(s){return document.querySelector(s)},esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})},money=function(n){return Number(n||0).toLocaleString('en-KE',{minimumFractionDigits:0,maximumFractionDigits:2})};
+function show(r){
+  var h='';
+  if(r.kind==='receipt'){var ok=r.status==='approved';document.title=r.org||document.title;$('#org').textContent=r.org||'Receipt';h='<div class="res '+(ok?'ok':'bad')+'"><h2>'+(ok?'GENUINE RECEIPT':'RECEIPT '+(r.status==='void'?'CANCELLED':'NOT VALID'))+'</h2><p><b>'+esc(r.rcno)+'</b><br>KES '+money(r.total)+' &middot; '+esc(r.day)+'</p></div>'}
+  else if(r.kind==='ticket'){var v=r.status==='valid';$('#org').textContent=r.org||'Voucher';h='<div class="res '+(v?'ok':'bad')+'"><h2>'+(v?'VALID VOUCHER':'CANCELLED VOUCHER')+'</h2><p><b>'+esc(r.item)+'</b><br>'+esc(r.holder)+'<br>Valid '+esc(r.from===r.to?r.from:r.from+' to '+r.to)+' &middot; used '+r.used+' of '+r.uses+'<br>Receipt '+esc(r.rcno)+'</p></div>'}
+  else h='<div class="res bad"><h2>NOT FOUND</h2><p>Nothing matches. Treat this document as not genuine.</p></div>';
+  $('#main').innerHTML=h;
+}
+function check(v){$('#main').innerHTML='<div class="card"><h2>Checking…</h2></div>';fetch('/api/tix/pub-check',{method:'POST',headers:H,body:JSON.stringify({q:v})}).then(function(r){return r.json()}).then(function(j){if(j.error)throw new Error(j.error.message||j.error);show(j)}).catch(function(e){$('#main').innerHTML='<div class="res bad"><h2>Could not check</h2><p>'+esc(e.message)+'</p></div>'})}
+$('#f').addEventListener('submit',function(e){e.preventDefault();var v=$('#q').value.trim();if(v)check(v.length>=14&&!/^STK/i.test(v)&&/^[A-Z0-9]+$/i.test(v)&&q.get('r')==null?v:v)});
+var t=q.get('t'),r=q.get('r');if(r)check('STKR:'+r);else if(t)check('STKT:'+t);else $('#main').innerHTML='';
+})();
+</script></body></html>

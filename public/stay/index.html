@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Book a room</title><meta name="robots" content="noindex"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#F2F4F9;--surface:#fff;--ink:#0A0A0A;--ink2:#4A5468;--line:#D5DAE5;--navy:#0B2A5B;--gold:#B8860B;--bad:#B0281F;--ok:#1B7443}
+@media (prefers-color-scheme:dark){:root{--bg:#060B18;--surface:#0E1830;--ink:#F1F3F8;--ink2:#A4AEC4;--line:#222F4F;--navy:#E0AC1B;--gold:#E0AC1B;--bad:#F28E84;--ok:#5ECB8C}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;text-align:center}
+.wrap{max-width:760px;margin:0 auto}
+h1{font-size:22px;margin:6px 0;color:var(--navy)}h2{font-size:17px;margin:0 0 8px;color:var(--navy)}
+.card{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--gold);border-radius:10px;padding:16px;margin:14px 0}
+label{display:block;text-align:left;font-weight:600;margin:10px 0 4px}
+input,select,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid var(--navy);background:var(--surface);color:var(--navy);cursor:pointer;margin:6px 3px}
+button.p{background:var(--navy);color:#fff}@media (prefers-color-scheme:dark){button.p{color:#0A0A0A}}
+button[aria-pressed=true]{background:var(--navy);color:#fff}
+.err{color:var(--bad);min-height:1.2em;margin-top:8px}.okm{color:var(--ok);font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:520px){.grid{grid-template-columns:1fr}}
+.rt{display:flex;justify-content:space-between;gap:10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0;text-align:left}
+.rt b{color:var(--navy)}small,.sub{color:var(--ink2)}
+footer{margin:26px 0 10px;border-top:3px solid var(--gold);padding-top:8px;color:var(--ink2);font-size:12px}
+a{color:var(--navy);font-weight:600}
+</style></head><body><div class="wrap">
+<p style="text-align:left;margin:0 0 8px"><a class="back" href="/">&larr; Back</a></p>
+<h1 id="org">Book a room</h1><div class="sub" id="contact"></div>
+<div><button data-t="book" aria-pressed="true">Book a room</button><button data-t="find" aria-pressed="false">Find my booking</button></div>
+<div id="out"></div>
+<footer>Developed by: ettylinks.dev@gmail.com | Contact: +254786317916 / +254726960303</footer></div>
+<script>
+(function(){
+var q=new URLSearchParams(location.search),slug=(q.get('c')||'').toLowerCase().replace(/[^a-z0-9-]/g,''),H={'content-type':'application/json'};if(slug)H['x-tenant']=slug;
+var $=function(s){return document.querySelector(s)},esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+var M=function(n){return Number(n||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2})};
+var tab='book',D=null,ci='',co='';
+var iso=function(d){return d.toISOString().slice(0,10)},t0=new Date(),t1=new Date(Date.now()+86400000);ci=iso(t0);co=iso(t1);
+[].forEach.call(document.querySelectorAll('a.back'),function(a){a.href=slug?'/c/'+slug+'/':'/'});
+function api(p,b){return fetch('/api/hotel/'+p,{method:'POST',headers:H,body:JSON.stringify(b||{})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j.error&&j.error.message)||'Could not complete. Try again.');return j})})}
+fetch('/api/tenant',{headers:H}).then(function(r){return r.json()}).then(function(t){if(t&&t.name){$('#org').textContent=t.name;document.title=t.name+' · book a room'}}).catch(function(){});
+function load(){api('rooms',{checkIn:ci,checkOut:co}).then(function(j){D=j;if(j.org.name)$('#org').textContent=j.org.name;$('#contact').textContent=[j.org.phone,j.org.address].filter(Boolean).join(' · ');show()}).catch(function(e){D={types:[],org:{},error:e.message};show()})}
+function show(){[].forEach.call(document.querySelectorAll('button[data-t]'),function(b){b.setAttribute('aria-pressed',b.dataset.t===tab)});
+ if(tab==='find'){$('#out').innerHTML='<form class="card" id="ff"><h2>Find my booking</h2><label for="fr">Booking reference (like BK-00012)</label><input id="fr" required><label for="fp">Phone number you booked with</label><input id="fp" inputmode="tel" required><div class="err" id="err" role="alert"></div><button class="p">Find</button></form><div id="res"></div>';return}
+ if(!D){$('#out').innerHTML='<div class="card"><p class="sub">Loading…</p></div>';return}
+ var o='<div class="card"><h2>Choose your dates</h2><div class="grid"><div><label for="ci">Arrival</label><input type="date" id="ci" value="'+ci+'" min="'+iso(t0)+'"></div><div><label for="co">Departure</label><input type="date" id="co" value="'+co+'"></div></div></div>';
+ if(D.error)o+='<div class="card"><p>'+esc(D.error)+'</p></div>';
+ else if(!D.types.length)o+='<div class="card"><p class="sub">No rooms are listed online yet. Please call us.</p></div>';
+ else{o+='<div class="card"><h2>Rooms</h2>'+D.types.map(function(t){var full=t.free!=null&&t.free<=0;return '<div class="rt"><div><b>'+esc(t.name)+'</b><br><small>'+esc(t.desc||'')+' Up to '+t.people+' people</small><br>KES '+M(t.rate)+' a night'+(t.weekend?' (Fri and Sat '+M(t.weekend)+')':'')+(t.free!=null?'<br><small>'+(full?'Not available for these dates':t.free+' available')+'</small>':'')+'</div>'+(D.org.online===false||full?'':'<button class="p" data-pick="'+esc(t.id)+'">Request</button>')+'</div>'}).join('')+'<p class="sub">Prices include tax. Your request is confirmed by our team, who will call or SMS you. '+esc(D.org.policy||'')+'</p></div>'}
+ $('#out').innerHTML=o}
+function form(id){var t=D.types.filter(function(x){return x.id===id})[0];$('#out').innerHTML='<form class="card" id="bf"><h2>Request '+esc(t.name)+'</h2><p class="sub">'+esc(ci)+' to '+esc(co)+' · KES '+M(t.rate)+' a night</p><label for="n">Full name</label><input id="n" required maxlength="80"><label for="p">Mobile phone</label><input id="p" inputmode="tel" required><label for="e">Email (optional)</label><input id="e" type="email"><label for="a">Adults</label><input id="a" inputmode="numeric" value="1"><label for="x">Anything we should know</label><textarea id="x" rows="2" maxlength="200"></textarea><label style="font-weight:400"><input type="checkbox" id="c" style="width:auto"> I agree that my details may be kept and used for this booking.</label><div class="err" id="err" role="alert"></div><button class="p" type="submit">Send request</button><button type="button" data-back="1">Back</button></form>';$('#bf').dataset.type=id}
+document.addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;if(b.dataset.t){tab=b.dataset.t;show();return}if(b.dataset.pick){form(b.dataset.pick);return}if(b.dataset.back){show()}});
+document.addEventListener('change',function(e){if(e.target.id==='ci'||e.target.id==='co'){ci=$('#ci').value;co=$('#co').value;if(co<=ci){var d=new Date(ci+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);co=iso(d)}D=null;show();load()}});
+document.addEventListener('submit',function(e){var f=e.target;e.preventDefault();var er=$('#err');if(er)er.textContent='';var btn=f.querySelector('button.p');if(btn)btn.disabled=true;var fail=function(x){if(btn)btn.disabled=false;var el=$('#err');if(el)el.textContent=x.message};
+ if(f.id==='bf'){api('book',{type:f.dataset.type,checkIn:ci,checkOut:co,name:$('#n').value,phone:$('#p').value,email:$('#e').value,adults:$('#a').value,note:$('#x').value,consent:$('#c').checked}).then(function(j){$('#out').innerHTML='<div class="card"><h2>Request received</h2><p class="okm">Your reference is '+esc(j.ref)+'.</p><p>We will contact you on the phone number you gave to confirm your room. Keep the reference.</p></div>'}).catch(fail)}
+ else if(f.id==='ff'){api('lookup',{ref:$('#fr').value,phone:$('#fp').value}).then(function(j){if(btn)btn.disabled=false;var ST={requested:'Received. Waiting for our confirmation.',confirmed:'Confirmed.',in:'You are checked in.',out:'Checked out. Thank you.',cancelled:'Cancelled.'};$('#res').innerHTML='<div class="card"><h2>'+esc(j.no)+'</h2><p class="okm">'+esc(ST[j.status]||j.status)+'</p><p>'+esc(j.name)+' · '+esc(j.type)+'<br>'+esc(j.checkIn)+' to '+esc(j.checkOut)+' ('+j.nights+' night(s)) · KES '+M(j.rate)+' a night'+(j.org.till&&j.status==='confirmed'?'<br><small>To pay a deposit: '+esc(j.org.tillName||'till')+' '+esc(j.org.till)+', then show us the message.</small>':'')+'</p></div>'}).catch(fail)}});
+load();
+})();
+</script></body></html>

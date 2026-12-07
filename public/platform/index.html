@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Platform control</title><meta name="robots" content="noindex"><link rel="manifest" href="/platform/manifest.webmanifest"><link rel="apple-touch-icon" href="/platform/dev-icon-180.png"><link rel="icon" href="/platform/dev-icon-32.png" type="image/png" sizes="32x32"><link rel="icon" href="/platform/dev-icon-512.png" type="image/png" sizes="512x512"><link rel="apple-touch-icon" href="/platform/dev-icon-180.png">
+<style>
+:root{--bg:#F2F4F9;--surface:#fff;--ink:#0A0A0A;--ink2:#4A5468;--line:#D5DAE5;--navy:#0B2A5B;--gold:#B8860B;--bad:#B0281F;--ok:#1B7443;--warn:#8A6100}
+@media (prefers-color-scheme:dark){:root{--bg:#060B18;--surface:#0E1830;--ink:#F1F3F8;--ink2:#A4AEC4;--line:#222F4F;--navy:#E0AC1B;--gold:#E0AC1B;--bad:#F28E84;--ok:#5ECB8C;--warn:#E5B452}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px max(16px,env(safe-area-inset-left)) 40px;text-align:center}
+.wrap{max-width:1180px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-left:4px solid var(--gold);padding:2px 12px;text-align:left}
+.orbit{display:inline-block;position:relative;width:30px;height:30px;vertical-align:middle;margin-right:8px;flex:none}.orbit:before{content:'';position:absolute;inset:4px;border:1px dashed var(--gold,#B8860B);border-radius:50%;opacity:.6}.orbit:after{content:'';position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--gold,#B8860B)}.orbit i{position:absolute;inset:0;animation:orb 4s linear infinite}.orbit i img{position:absolute;left:50%;top:0;width:14px;height:14px;margin-left:-7px;border-radius:50%;animation:orbc 4s linear infinite}@keyframes orb{to{transform:rotate(360deg)}}@keyframes orbc{to{transform:rotate(-360deg)}}@media (prefers-reduced-motion:reduce){.orbit i,.orbit i img{animation:none}}@media print{.orbit{display:none}}
+header b{font-size:20px;color:var(--navy)}header span{display:block;color:var(--ink2);font-size:12px}
+h1,h2{margin:0}h2{font-size:18px;margin-bottom:10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;margin-top:16px}
+.login{max-width:380px;margin:10vh auto 0}
+label{display:grid;gap:4px;text-align:left;font-weight:600;font-size:13px}label small{font-weight:400;color:var(--ink2)}
+input,select,textarea{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px 10px;width:100%}
+.btn{cursor:pointer;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;padding:7px 12px;font:inherit;font-weight:600}
+.btn.primary{background:var(--navy);color:#fff;border-color:var(--navy)}@media (prefers-color-scheme:dark){.btn.primary{color:#0A0A0A}}
+.btn.warn{color:var(--bad)}.btn.sm{padding:3px 9px;font-size:12px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink2)}
+.pill{display:inline-block;border-radius:12px;padding:1px 9px;font-size:12px;font-weight:700}.pill.ok{background:#DCF0E3;color:#1B7443}.pill.bad{background:#F8DBD7;color:#B0281F}.pill.warn{background:#F6E9C0;color:#8A6100}
+.row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+#msg{min-height:20px;margin-top:8px;color:var(--bad);font-weight:600}
+dialog.wide{max-width:880px}dialog{border:1px solid var(--line);border-radius:12px;padding:20px;max-width:560px;width:calc(100% - 32px);background:var(--surface);color:var(--ink)}dialog::backdrop{background:rgba(5,10,25,.55)}
+.key{font:700 26px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;background:var(--bg);border-radius:8px;padding:10px;user-select:all;margin:10px 0}
+footer{max-width:1180px;margin:30px auto 0;padding-top:10px;border-top:3px solid var(--gold);color:var(--ink2);font-size:12px}
+.form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));text-align:left}
+.sub{color:var(--ink2);font-size:13px;margin:4px 0 0}
+.tabs{display:flex;gap:6px;justify-content:center;margin-top:16px}.tabs .btn[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}@media (prefers-color-scheme:dark){.tabs .btn[aria-pressed=true]{color:#0A0A0A}}
+.mods{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));text-align:left}.mods label{display:flex;gap:8px;align-items:flex-start;font-weight:600;font-size:13px}.mods label small{display:block;font-weight:400;color:var(--ink2)}.mods input{width:auto;margin-top:3px}
+.pk{border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:12px;display:grid;gap:12px}.pk .top{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));text-align:left}
+.pill.gray{background:var(--bg);color:var(--ink2)}.money{font-variant-numeric:tabular-nums}
+.btn.sm.pay{border-color:var(--ok);color:var(--ok)}
+</style></head><body><div class="wrap">
+<header><div style="text-align:left"><b>Platform control</b><span><span class="orbit" aria-hidden="true"><i><img src="/platform/dev-icon-32.png" alt=""></i></span>Small Business Enterprise and Chama Management System <i id="ver" style="font-style:normal;font-weight:600">V1.1.0</i></span></div><div id="top"></div></header>
+<div id="app"></div>
+<footer><b>Small Business Enterprise and Chama Management System <span id="ver2"></span></b> &nbsp;|&nbsp; <b>Developed by:</b> ettylinks.dev@gmail.com &nbsp;|&nbsp; <b>Contact:</b> +254786317916 / +254726960303</footer>
+</div>
+<dialog id="dlg"></dialog>
+<script>
+(function(){
+'use strict';
+try{document.getElementById('ver2').textContent=document.getElementById('ver').textContent}catch(e){}
+var $=function(s){return document.querySelector(s)},esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+var CUR='KES';
+var state={configured:false,authed:false,mail:'',mode:'',tenants:[],origin:location.origin,q:'',tab:'orgs',plans:[],modules:[],pay:'',draft:null,editing:null};
+async function api(path,body,method){
+  var r=await fetch('/api/platform/'+path,{method:method||(body?'POST':'GET'),credentials:'same-origin',headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  var j=await r.json().catch(function(){return {}});
+  if(!r.ok)throw new Error((j.error&&j.error.message)||'Request failed');return j;
+}
+function say(m){var e=$('#msg');if(e)e.textContent=m||''}
+function dlg(html){var d=$('#dlg');d.innerHTML=html;if(!d.open)d.showModal();return d}
+function closeDlg(){var d=$('#dlg');d.classList.remove('wide');if(d.open)d.close()}
+async function refresh(){
+  var s=await api('status');state.configured=s.configured;state.authed=s.authed;if(s.authed)state.mode='';state.mail=s.mail||'';
+  if(state.authed){var t=await api('tenants');state.tenants=t.tenants;state.origin=t.origin;var pl=await api('plans');state.plans=pl.plans;state.modules=pl.modules;state.pay=pl.pay;if(!state.draft)state.draft=null}
+  render();
+}
+function when(ms){return ms?new Date(ms).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'Never'}
+function ago(ms){if(!ms)return 'No activity';var m=Math.round((Date.now()-ms)/60000);return m<2?'Just now':m<90?m+' min ago':m<2880?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'}
+function addr(t){return t.host?'https://'+t.host+'/':state.origin+'/c/'+t.slug+'/'}
+function money(n){return CUR+' '+Number(n||0).toLocaleString('en-KE',{maximumFractionDigits:2})}
+function amountDue(t){var e=t.pkg;return e.per==='employee'?e.price*t.stats.staff:e.price}
+function perMonth(t){var a=amountDue(t);return t.pkg.cycle==='year'?a/12:a}
+function billTxt(t){var e=t.pkg;if(!e.price)return 'Not priced';return (e.per==='employee'?money(e.price)+' × '+t.stats.staff+' = '+money(amountDue(t)):money(e.price))+' / '+e.cycle}
+function dueBadge(t){
+  if(!t.expires)return '<span class="pill gray">No end date</span>';
+  var d=Math.ceil((t.expires-Date.now())/86400000);
+  return d<0?'<span class="pill bad">Overdue '+(-d)+' d</span>':d<=7?'<span class="pill warn">Due in '+d+' d</span>':'<span class="pill ok">Paid</span>';
+}
+function modName(id){var m=state.modules.filter(function(x){return x.id===id})[0];return m?m.name:id}
+function modsOf(t){return t.pkg.mods||state.modules.map(function(m){return m.id})}
+function render(){
+  var a=$('#app'),top=$('#top');
+  var tok=(location.hash.match(/^#reset=([0-9a-f]+)$/)||[])[1];
+  if(tok&&state.configured&&!state.authed){top.innerHTML='';a.innerHTML='<form class="card login" id="reset" data-t="'+tok+'"><h2>Choose a new password</h2><p class="sub">This link works once, for 30 minutes.</p><div style="display:grid;gap:12px;margin-top:12px"><label>New platform password<small>At least 10 characters</small><input name="pw" type="password" minlength="10" required autocomplete="new-password"></label><label>Repeat the password<input name="pw2" type="password" minlength="10" required autocomplete="new-password"></label><button class="btn primary">Save and sign in</button></div><div id="msg"></div></form>';return}
+  if(!state.configured||(state.mode==='key'&&!state.authed)){top.innerHTML='';a.innerHTML='<form class="card login" id="setup"><h2>'+(state.configured?'Reset with the setup key':'Set up the platform')+'</h2><p class="sub">Choose the platform password. You need the <b>SETUP_KEY</b> of this deployment (set with <code>wrangler secret put SETUP_KEY</code>).</p><div style="display:grid;gap:12px;margin-top:12px"><label>Setup key<input name="key" type="password" required></label><label>Platform password<small>At least 10 characters</small><input name="pw" type="password" minlength="10" required autocomplete="new-password"></label><button class="btn primary">'+(state.configured?'Reset password':'Create')+'</button>'+(state.configured?'<button type="button" class="btn" data-a="mode" data-m="">Back to sign in</button>':'')+'</div><div id="msg"></div></form>';return}
+  if(!state.authed&&state.mode==='forgot'){top.innerHTML='';a.innerHTML='<div class="card login" id="forgot"><h2>Forgot your password?</h2>'+(state.mail?'<p class="sub">We will email a one-time link to the developer address <b>'+esc(state.mail)+'</b>. It works for 30 minutes, and you choose a new password with it.</p><div style="display:grid;gap:12px;margin-top:12px"><button class="btn primary" data-a="sendReset">Email me a reset link</button><button class="btn" data-a="mode" data-m="key">Reset with the setup key instead</button><button class="btn" data-a="mode" data-m="">Back to sign in</button></div>':'<p class="sub">Email is not switched on for this deployment yet, so a link cannot be sent. You can still reset with the setup key (the <b>SETUP_KEY</b> you set on the server).</p><div style="display:grid;gap:12px;margin-top:12px"><button class="btn primary" data-a="mode" data-m="key">Reset with the setup key</button><button class="btn" data-a="mode" data-m="">Back to sign in</button></div>')+'<div id="msg" role="status"></div></div>';return}
+  if(!state.authed){top.innerHTML='';a.innerHTML='<form class="card login" id="login"><h2>Sign in</h2><div style="display:grid;gap:12px;margin-top:12px"><label>Platform password<input name="pw" type="password" required autocomplete="current-password"></label><button class="btn primary">Sign in</button><button type="button" class="btn" data-a="mode" data-m="forgot">Forgot password?</button></div><div id="msg"></div></form>';return}
+  top.innerHTML='<button class="btn" data-a="logout">Sign out</button>';
+  var tabs='<div class="tabs"><button class="btn" data-a="tab" data-v="orgs" aria-pressed="'+(state.tab==='orgs')+'">Organisations</button><button class="btn" data-a="tab" data-v="packs" aria-pressed="'+(state.tab==='packs')+'">Packages and prices</button></div>';
+  a.innerHTML=tabs+(state.tab==='orgs'?renderOrgs():renderPacks());
+}
+function renderOrgs(){
+  var q=state.q.toLowerCase(),list=state.tenants.filter(function(t){return !q||(t.name+' '+t.slug+' '+(t.host||'')+' '+t.pkg.planName).toLowerCase().indexOf(q)>-1});
+  var act=state.tenants.filter(function(t){return t.state==='active'}),staff=state.tenants.reduce(function(n,t){return n+t.stats.staff},0);
+  var mrr=act.reduce(function(n,t){return n+perMonth(t)},0),over=state.tenants.filter(function(t){return t.expires&&t.expires<Date.now()}).length;
+  var rows=list.map(function(t){
+    var pill=t.state==='active'?'<span class="pill ok">Active</span>':t.state==='expired'?'<span class="pill warn">Expired</span>':'<span class="pill bad">Paused</span>';
+    var lim=t.max_staff?t.stats.staff+' / '+t.max_staff:String(t.stats.staff),ms=modsOf(t);
+    var pkg=(t.pkg.planName?esc(t.pkg.planName):'Full access')+(t.pkg.custom?' <span class="pill gray">customised</span>':'')+'<br><small class="sub" title="'+esc(ms.map(modName).join(', '))+'">'+ms.length+' of '+state.modules.length+' functions</small>';
+    var s=esc(t.slug);
+    return '<tr><td style="text-align:left"><b>'+esc(t.name)+'</b><br><a href="'+esc(addr(t))+'" target="_blank" rel="noopener">'+esc(addr(t).replace(/^https?:\/\//,''))+'</a></td><td>'+pkg+'</td><td>'+pill+'</td><td>'+lim+'</td><td class="money">'+esc(billTxt(t))+'</td><td>'+(t.expires?esc(when(t.expires)):'–')+'<br>'+dueBadge(t)+'</td><td><div class="row"><button class="btn sm" data-a="edit" data-s="'+s+'">Edit</button><button class="btn sm pay" data-a="payment" data-s="'+s+'">Record payment</button><button class="btn sm" data-a="invoice" data-s="'+s+'">Invoice</button></div><div class="row" style="margin-top:4px"><button class="btn sm" data-a="wsch" data-s="'+s+'">Work schedules</button><button class="btn sm" data-a="devpw" data-s="'+s+'">Developer password</button><button class="btn sm" data-a="toggle" data-s="'+s+'">'+(t.status==='active'?'Pause':'Resume')+'</button><button class="btn sm" data-a="backup" data-s="'+s+'">Backup</button><button class="btn sm warn" data-a="del" data-s="'+s+'">Delete</button></div></td></tr>';
+  }).join('');
+  return '<div class="grid" style="margin-top:16px"><div class="card"><b style="font-size:26px">'+state.tenants.length+'</b><div class="sub">Organisations</div></div><div class="card"><b style="font-size:26px">'+act.length+'</b><div class="sub">Active</div></div><div class="card"><b style="font-size:26px">'+staff+'</b><div class="sub">Employees in total</div></div><div class="card"><b style="font-size:22px" class="money">'+esc(money(Math.round(mrr)))+'</b><div class="sub">Expected per month (active)</div></div><div class="card"><b style="font-size:26px;color:'+(over?'var(--bad)':'inherit')+'">'+over+'</b><div class="sub">Past their paid-until date</div></div></div>'+
+   '<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><h2 style="margin:0">Organisations</h2><div class="row"><input id="q" placeholder="Search" value="'+esc(state.q)+'" style="width:200px"><button class="btn primary" data-a="new">Add organisation</button></div></div><div class="tw" style="margin-top:10px">'+(rows?'<table><thead><tr><th>Organisation</th><th>Package</th><th>Status</th><th>Employees</th><th>Charge</th><th>Paid until</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>':'<p class="sub">No organisations yet. Add the first one.</p>')+'</div></div>'+
+   '<div class="card"><h2>How updates and charging work</h2><p class="sub">Every organisation runs the same code, so one deploy updates everyone. A package decides which functions an organisation can open; closed functions are blocked on the server, not just hidden. Record a payment to extend access by one billing period; when the paid-until date passes, the organisation is paused automatically.</p></div>';
+}
+function renderPacks(){
+  if(!state.draft)state.draft=JSON.parse(JSON.stringify(state.plans));
+  var used={};state.tenants.forEach(function(t){if(t.pkg.plan&&!t.pkg.custom)used[t.pkg.plan]=(used[t.pkg.plan]||0)+1});
+  var cards=state.draft.map(function(p,i){
+    var mods=state.modules.map(function(m){return '<label><input type="checkbox" data-pk="'+i+'" data-mod="'+esc(m.id)+'"'+(p.modules.indexOf(m.id)>-1?' checked':'')+'><span>'+esc(m.name)+'<small>'+esc(m.desc)+(m.needs?' (needs '+m.needs.map(modName).join(', ')+')':'')+'</small></span></label>'}).join('');
+    return '<div class="pk"><div class="top"><label>Package name<input data-pk="'+i+'" data-f="name" value="'+esc(p.name)+'" maxlength="40"></label><label>Price ('+CUR+')<input data-pk="'+i+'" data-f="price" type="number" min="0" step="any" value="'+esc(p.price)+'"></label><label>Charged<select data-pk="'+i+'" data-f="per"><option value="flat"'+(p.per!=='employee'?' selected':'')+'>Per organisation</option><option value="employee"'+(p.per==='employee'?' selected':'')+'>Per employee</option></select></label><label>Billing period<select data-pk="'+i+'" data-f="cycle"><option value="month"'+(p.cycle!=='year'?' selected':'')+'>Monthly</option><option value="year"'+(p.cycle==='year'?' selected':'')+'>Yearly</option></select></label></div><label>Short note<input data-pk="'+i+'" data-f="note" value="'+esc(p.note||'')+'" maxlength="120"></label><div class="mods">'+mods+'</div><div class="row"><span class="sub">'+(used[p.id]?'Used by '+used[p.id]+' organisation(s)':'Not used yet')+'</span><button class="btn sm warn" data-a="rmpack" data-i="'+i+'">Remove package</button></div></div>';
+  }).join('');
+  return '<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><h2 style="margin:0">Packages and prices</h2><div class="row"><button class="btn" data-a="addpack">Add package</button><button class="btn primary" data-a="savepacks">Save packages</button></div></div><p class="sub">Tick the functions each package includes. Sign-in, employees, departments, security and system setup are in every package. Saving updates every organisation on that package straight away.</p>'+cards+
+   '<label style="margin-top:14px">Payment instructions<small>Shown on invoices, for example your M-Pesa Paybill number and account name</small><textarea id="payinfo" rows="3" maxlength="600">'+esc(state.pay)+'</textarea></label><div id="msg"></div></div>';
+}
+function modGrid(sel,name){return '<div class="mods">'+state.modules.map(function(m){return '<label><input type="checkbox" name="'+name+'" value="'+esc(m.id)+'"'+(sel.indexOf(m.id)>-1?' checked':'')+'><span>'+esc(m.name)+'<small>'+esc(m.desc)+'</small></span></label>'}).join('')+'</div>'}
+function form(t){
+  var b=(t&&t.brand)||{},e=t?t.pkg:{plan:'',mods:null,custom:false,priceSet:false,perSet:false,cycleSet:false,price:0};
+  var popts='<option value="">Full access (no package)</option>'+state.plans.map(function(x){return '<option value="'+esc(x.id)+'"'+(e.plan===x.id?' selected':'')+'>'+esc(x.name)+(x.price?' · '+esc(money(x.price))+(x.per==='employee'?' per employee':'')+' / '+x.cycle:'')+'</option>'}).join('');
+  var cm=e.mods||state.modules.map(function(m){return m.id});
+  return '<form id="tform" class="form"><label>Organisation name<input name="name" required maxlength="80" value="'+esc(t?t.name:'')+'"></label>'+
+   (t?'':'<label>Short name for the address<small>Letters, numbers, dashes. Used in /c/<b>name</b>/</small><input name="slug" pattern="[a-z0-9][a-z0-9-]{1,29}" maxlength="30" placeholder="from the name"></label>')+
+   '<label>Package<small>Decides which functions they can open</small><select name="plan" id="planSel">'+popts+'</select></label>'+
+   '<label>Price override ('+CUR+')<small>Empty to use the package price</small><input name="price" type="number" min="0" step="any" value="'+(e.priceSet?esc(e.price):'')+'"></label>'+
+   '<label>Charged<select name="per"><option value="">Same as package</option><option value="flat"'+(e.perSet&&e.per==='flat'?' selected':'')+'>Per organisation</option><option value="employee"'+(e.perSet&&e.per==='employee'?' selected':'')+'>Per employee</option></select></label>'+
+   '<label>Billing period<select name="cycle"><option value="">Same as package</option><option value="month"'+(e.cycleSet&&e.cycle==='month'?' selected':'')+'>Monthly</option><option value="year"'+(e.cycleSet&&e.cycle==='year'?' selected':'')+'>Yearly</option></select></label>'+
+   '<div style="grid-column:1/-1"><label class="chk" style="display:flex;gap:8px;font-weight:600"><input type="checkbox" name="custom" id="customChk" style="width:auto"'+(e.custom?' checked':'')+'>Choose this organisation\'s functions by hand instead of using the package</label><div id="customBox" style="margin-top:8px"'+(e.custom?'':' hidden')+'>'+modGrid(cm,'mod')+'</div></div>'+
+   '<label>Own address (optional)<small>For example attendance.client.co.ke, once attached to this Worker in Cloudflare</small><input name="host" value="'+esc(t&&t.host||'')+'"></label>'+
+   '<label>Employee limit<small>Empty for no limit</small><input name="max_staff" type="number" min="1" value="'+esc(t&&t.max_staff||'')+'"></label>'+
+   '<label>Paid until<small>Access pauses after this date. Empty for no end</small><input name="expires" type="date" value="'+(t&&t.expires?new Date(t.expires).toISOString().slice(0,10):'')+'"></label>'+
+   '<label>Main colour<input name="accent" type="color" value="'+esc(b.accent||'#0B2A5B')+'"></label><label>Accent colour<input name="gold" type="color" value="'+esc(b.gold||'#B8860B')+'"></label>'+
+   (t?'':'<label style="grid-column:1/-1">Developer password (optional)<small>At least 8 characters. Leave empty and one is made for you</small><input name="devpw" type="text" autocomplete="off" minlength="8"></label>')+'<label style="grid-column:1/-1">Note (only you see this)<input name="note" maxlength="300" value="'+esc(t&&t.note||'')+'"></label>'+
+   '<div class="row" style="grid-column:1/-1;justify-content:center"><button type="button" class="btn" data-a="close">Cancel</button><button class="btn primary">'+(t?'Save':'Create organisation')+'</button></div><div id="msg" style="grid-column:1/-1"></div></form>';
+}
+function showKey(title,slug,key,t){
+  var a=addr(t||{slug:slug});
+  dlg('<h2>'+esc(title)+'</h2><p class="sub">Give these to the organisation&rsquo;s administrator. The developer password is shown only now. They sign in at the address with the username <b>developer</b>. It is changed only here, never inside their system.</p><p style="margin:10px 0 0"><b>Address</b><br><a href="'+esc(a)+'" target="_blank" rel="noopener">'+esc(a)+'</a></p><p style="margin:10px 0 0"><b>Username</b><br>developer</p><div class="key">'+esc(key)+'</div><div class="row"><button class="btn" data-a="copy" data-t="'+esc('Address: '+a+'\nUsername: developer\nDeveloper password: '+key)+'">Copy all</button><button class="btn primary" data-a="close">Done</button></div>');
+}
+function pkgBody(fd,customOn){
+  var body={plan:fd.get('plan'),price:fd.get('price')===''?null:fd.get('price'),per:fd.get('per'),cycle:fd.get('cycle')};
+  body.modules=customOn?fd.getAll('mod'):null;return body;
+}
+function invoice(t){
+  var e=t.pkg,now=new Date(),ymd=now.toISOString().slice(0,10).replace(/-/g,''),no='INV-'+t.slug.toUpperCase()+'-'+ymd,amt=amountDue(t);
+  var ms=modsOf(t).map(function(id){return '<li>'+esc(modName(id))+'</li>'}).join('');
+  var from=new Date(Math.max(Date.now(),t.expires||0)),to=new Date(from);to.setUTCMonth(to.getUTCMonth()+(e.cycle==='year'?12:1));
+  var h='<!doctype html><html><head><meta charset="utf-8"><title>'+esc(no)+'</title><style>body{font:14px/1.5 system-ui,sans-serif;color:#0A0A0A;max-width:760px;margin:30px auto;padding:0 20px}h1{margin:0;color:#0B2A5B}.bar{border-top:4px solid #B8860B;margin:10px 0 20px}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #ccc;text-align:left}td.r,th.r{text-align:right}.tot td{font-weight:700;font-size:16px;border-bottom:3px solid #0B2A5B}.f{margin-top:40px;border-top:3px solid #B8860B;padding-top:8px;text-align:center;font-size:12px;color:#444}ul{columns:2;margin:6px 0}</style></head><body>'+
+   '<h1>Invoice</h1><div class="bar"></div><table><tr><td><b>Invoice no</b><br>'+esc(no)+'</td><td><b>Date</b><br>'+esc(now.toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'}))+'</td><td><b>Billed to</b><br>'+esc(t.name)+'</td></tr></table>'+
+   '<h3>Small Business Enterprise and Chama Management System '+(document.getElementById('ver')?document.getElementById('ver').textContent:'')+'</h3><table><thead><tr><th>Description</th><th class="r">Quantity</th><th class="r">Unit price</th><th class="r">Amount</th></tr></thead><tbody><tr><td>'+esc(e.planName||'Full access')+' package, '+(e.cycle==='year'?'one year':'one month')+'<br><small>Period '+esc(when(from.getTime()))+' to '+esc(when(to.getTime()))+'</small></td><td class="r">'+(e.per==='employee'?t.stats.staff+' employees':'1')+'</td><td class="r">'+esc(money(e.price))+'</td><td class="r">'+esc(money(amt))+'</td></tr><tr class="tot"><td colspan="3">Total due</td><td class="r">'+esc(money(amt))+'</td></tr></tbody></table>'+
+   '<p><b>Functions included</b></p><ul>'+ms+'</ul>'+(state.pay?'<p><b>How to pay</b><br>'+esc(state.pay).replace(/\n/g,'<br>')+'</p>':'')+
+   '<div class="f"><b>Developed by:</b> ettylinks.dev@gmail.com &nbsp;|&nbsp; <b>Contact:</b> +254786317916 / +254726960303</div></body></html>';
+  var w=window.open('','_blank');if(!w){alert('Allow pop-ups for this page to print the invoice.');return}
+  w.document.open();w.document.write(h);w.document.close();w.focus();setTimeout(function(){try{w.print()}catch(e){}},400);
+}
+
+/* ---- work schedules ---- */
+var PRESETS={
+ saiwa:{label:'Saiwa: five shifts and open',w:{def:'',patterns:[{id:'s6',name:'6am shift',type:'timed',start:'06:00',end:'14:00',breakMin:30,grace:10},{id:'s8',name:'8am shift',type:'timed',start:'08:00',end:'17:00',breakMin:60,grace:10},{id:'s12',name:'12 noon shift',type:'timed',start:'12:00',end:'20:00',breakMin:30,grace:10},{id:'s15',name:'3pm shift',type:'timed',start:'15:00',end:'23:00',breakMin:30,grace:10},{id:'s19',name:'7pm shift',type:'timed',start:'19:00',end:'07:00',breakMin:60,grace:10},{id:'open',name:'No limits',type:'open'}]}},
+ once:{label:'Report together, leave together',w:{def:'one',patterns:[{id:'one',name:'Common hours',type:'timed',start:'08:00',end:'17:00',breakMin:60,grace:10}]}},
+ school:{label:'School: teachers, non-teaching, security',w:{def:'tch',patterns:[{id:'tch',name:'Teachers',type:'timed',start:'07:30',end:'16:30',breakMin:60,grace:10},{id:'non',name:'Non-teaching staff',type:'timed',start:'08:00',end:'17:00',breakMin:60,grace:10},{id:'secd',name:'Security day',type:'timed',start:'06:00',end:'18:00',breakMin:60,grace:10},{id:'secn',name:'Security night',type:'timed',start:'18:00',end:'06:00',breakMin:60,grace:10}]}}
+};
+var wd=null;
+function wRows(){return wd.patterns.map(function(p,i){return '<tr data-i="'+i+'"><td><input data-f="name" value="'+esc(p.name)+'" style="width:130px"></td><td><select data-f="type"><option value="timed"'+(p.type==='timed'?' selected':'')+'>Fixed start and end</option><option value="hours"'+(p.type==='hours'?' selected':'')+'>Hours to work</option><option value="open"'+(p.type==='open'?' selected':'')+'>No limits</option></select></td><td><input data-f="start" type="time" value="'+esc(p.start||'')+'"></td><td><input data-f="end" type="time" value="'+esc(p.end||'')+'"></td><td><input data-f="hours" type="number" min="0" max="24" step="0.25" value="'+(p.hours||'')+'" style="width:64px"></td><td><input data-f="breakMin" type="number" min="0" value="'+(p.breakMin==null?60:p.breakMin)+'" style="width:64px"></td><td><input data-f="grace" type="number" min="0" value="'+(p.grace==null?10:p.grace)+'" style="width:60px"></td><td><label><input type="radio" name="def" value="'+esc(p.id)+'"'+(wd.def===p.id?' checked':'')+'></label></td><td><button type="button" class="btn sm warn" data-a="wdel" data-i="'+i+'">Remove</button></td></tr>'}).join('')}
+function wHtml(t){return '<h2>Work schedules: '+esc(t.name)+'</h2><p class="sub">Define how this organisation works. A schedule can have a fixed start and end (late marks and the clock-out time follow it, overnight shifts included), a number of hours to work, or no limits at all. The default applies to everyone not given a schedule; HR can give a schedule to a department or to a person inside the organisation.</p><div class="row" style="margin:8px 0">'+Object.keys(PRESETS).map(function(k){return '<button type="button" class="btn sm" data-a="wpre" data-k="'+k+'">'+esc(PRESETS[k].label)+'</button>'}).join('')+'</div><form id="wform" data-s="'+esc(t.slug)+'"><div class="tw"><table><thead><tr><th>Name</th><th>Kind</th><th>Starts</th><th>Ends</th><th>Hours</th><th>Break min</th><th>Grace min</th><th>Default</th><th></th></tr></thead><tbody>'+wRows()+'</tbody></table></div><p class="sub">'+(wd.patterns.length?'':'No schedules yet. The organisation uses its own working hours from System setup.')+' Choose the default by the round button; leave none chosen to keep the organisation hours as the default.</p><div class="row"><button type="button" class="btn sm" data-a="wadd">Add a schedule</button><button type="button" class="btn sm" data-a="wnone">Clear the default</button><button class="btn primary">Save schedules</button><button type="button" class="btn" data-a="close">Cancel</button></div></form>'}
+function wRead(){var f=$('#wform');if(!f)return;[].forEach.call(f.querySelectorAll('tbody tr'),function(tr){var p=wd.patterns[+tr.dataset.i];[].forEach.call(tr.querySelectorAll('[data-f]'),function(el){var k=el.dataset.f;p[k]=(k==='hours'||k==='breakMin'||k==='grace')?(el.value===''?'':Number(el.value)):el.value})});var r=f.querySelector('input[name=def]:checked');wd.def=r?r.value:''}
+function wShow(t){var d=$('#dlg');d.classList.add('wide');dlg(wHtml(t))}
+document.addEventListener('submit',async function(ev){
+  var f=ev.target;if(f.id==='dform')return;ev.preventDefault();var fd=new FormData(f);
+  try{
+    if(f.id==='setup'){await api('setup',{key:fd.get('key'),pw:fd.get('pw')});await refresh()}
+    else if(f.id==='login'){await api('login',{pw:fd.get('pw')});await refresh()}
+    else if(f.id==='reset'){if(fd.get('pw')!==fd.get('pw2'))throw new Error('The two passwords do not match.');await api('reset',{token:f.dataset.t,pw:fd.get('pw')});history.replaceState(null,'',location.pathname);await refresh()}
+    else if(f.id==='wform'){wRead();var rw=await api('tenants/wsch',{slug:f.dataset.s,work:wd});closeDlg();alert('Saved. '+rw.work.patterns.length+' schedule(s). Staff devices pick this up the next time they load or refresh.')}
+    else if(f.id==='pform'){var s=f.dataset.s;var r=await api('tenants/pay',{slug:s,amount:fd.get('amount'),periods:fd.get('periods'),note:fd.get('note')});closeDlg();await refresh()}
+    else if(f.id==='dpform'){var r3=await api('tenants/devpw',{slug:f.dataset.s,pw:fd.get('pw')||''});var tt=state.tenants.filter(function(x){return x.slug===f.dataset.s})[0];await refresh();if(r3.devPassword)showKey('Developer password set',f.dataset.s,r3.devPassword,tt);else{closeDlg();alert('The developer password was changed.')}}
+    else if(f.id==='tform'){
+      var custom=!!(document.getElementById('customChk')||{}).checked;
+      var body=Object.assign({name:fd.get('name'),devpw:fd.get('devpw')||'',host:fd.get('host'),max_staff:fd.get('max_staff'),expires:fd.get('expires'),note:fd.get('note')},pkgBody(fd,custom));
+      if(state.editing){
+        body.slug=state.editing;var cur=state.tenants.filter(function(x){return x.slug===state.editing})[0],cb=(cur&&cur.brand)||{};
+        if(String(fd.get('accent')).toLowerCase()!==String(cb.accent||'#0B2A5B').toLowerCase()||String(fd.get('gold')).toLowerCase()!==String(cb.gold||'#B8860B').toLowerCase())body.brand={accent:fd.get('accent'),gold:fd.get('gold')};
+        await api('tenants/update',body);closeDlg();await refresh();
+      }else{body.slug=fd.get('slug');body.brand={accent:fd.get('accent'),gold:fd.get('gold')};var r2=await api('tenants/create',body);await refresh();var t=state.tenants.filter(function(x){return x.slug===r2.slug})[0];if(r2.devPassword)showKey('Organisation created',r2.slug,r2.devPassword,t);else closeDlg()}
+    }
+  }catch(e){say(e.message)}
+});
+document.addEventListener('input',function(ev){
+  var t=ev.target;
+  if(t.id==='q'){state.q=t.value;var p=t.selectionStart;render();var q=$('#q');q.focus();q.setSelectionRange(p,p)}
+  else if(t.dataset&&t.dataset.pk!==undefined&&t.dataset.f){state.draft[+t.dataset.pk][t.dataset.f]=t.type==='number'?t.value:t.value}
+});
+document.addEventListener('change',function(ev){
+  var t=ev.target;
+  if(t.dataset&&t.dataset.pk!==undefined&&t.dataset.mod){var p=state.draft[+t.dataset.pk],i=p.modules.indexOf(t.dataset.mod);if(t.checked&&i<0)p.modules.push(t.dataset.mod);if(!t.checked&&i>-1)p.modules.splice(i,1);
+    if(t.checked){state.modules.forEach(function(m){if(m.id===t.dataset.mod&&m.needs)m.needs.forEach(function(n){if(p.modules.indexOf(n)<0)p.modules.push(n)})});render()}}
+  else if(t.dataset&&t.dataset.pk!==undefined&&t.dataset.f){state.draft[+t.dataset.pk][t.dataset.f]=t.value}
+  else if(t.id==='customChk'){$('#customBox').hidden=!t.checked}
+  else if(t.id==='planSel'&&!$('#customChk').checked){var pl=state.plans.filter(function(x){return x.id===t.value})[0],all=state.modules.map(function(m){return m.id});[].forEach.call(document.querySelectorAll('#customBox input[name=mod]'),function(c){c.checked=pl?pl.modules.indexOf(c.value)>-1:all.indexOf(c.value)>-1})}
+});
+document.addEventListener('click',async function(ev){
+  var b=ev.target.closest('[data-a]');if(!b)return;var a=b.dataset.a,s=b.dataset.s,t=state.tenants.filter(function(x){return x.slug===s})[0];
+  try{
+    if(a==='logout'){await api('logout',{});state.draft=null;await refresh()}
+    else if(a==='tab'){state.tab=b.dataset.v;render()}
+    else if(a==='mode'){state.mode=b.dataset.m||'';render()}
+    else if(a==='sendReset'){b.disabled=true;say('Sending...');var rr;try{rr=await api('forgot',{})}finally{b.disabled=false}say(rr.wait?'A link was already sent a moment ago to '+rr.to+'. Check that inbox (and spam), or try again in 2 minutes.':'A reset link was sent to '+rr.to+'. Open it within 30 minutes.')}
+    else if(a==='close')closeDlg();
+    else if(a==='copy'){try{await navigator.clipboard.writeText(b.dataset.t);b.textContent='Copied'}catch(e){b.textContent='Select and copy the text'}}
+    else if(a==='new'){state.editing=null;dlg('<h2>Add an organisation</h2>'+form(null))}
+    else if(a==='edit'){state.editing=s;dlg('<h2>Edit '+esc(t.name)+'</h2>'+form(t))}
+    else if(a==='invoice')invoice(t);
+    else if(a==='payment'){var e=t.pkg;dlg('<h2>Record a payment: '+esc(t.name)+'</h2><p class="sub">This extends access by one billing period ('+(e.cycle==='year'?'a year':'a month')+') for each period paid, counting from the later of today and the current paid-until date.</p><form id="pform" data-s="'+esc(s)+'" class="form" style="margin-top:10px"><label>Amount received ('+CUR+')<input name="amount" type="number" min="0" step="any" value="'+esc(amountDue(t))+'"></label><label>Periods paid<input name="periods" type="number" min="1" max="24" value="1"></label><label style="grid-column:1/-1">Reference<small>For example the M-Pesa code</small><input name="note" maxlength="120"></label><div class="row" style="grid-column:1/-1;justify-content:center"><button type="button" class="btn" data-a="close">Cancel</button><button class="btn primary">Record payment</button></div><div id="msg" style="grid-column:1/-1"></div></form>'+(e.history.length?'<p class="sub" style="margin-top:10px"><b>Recent payments</b><br>'+e.history.map(function(h){return esc(when(h.at))+' · '+esc(money(h.amount))+' · until '+esc(when(h.until))+(h.note?' · '+esc(h.note):'')}).join('<br>')+'</p>':''))}
+    else if(a==='wsch'){var rj=await api('tenants/wsch',{slug:s});wd={patterns:(rj.work.patterns||[]).slice(),def:rj.work.def||''};wShow(t)}
+    else if(a==='wpre'){if(wd.patterns.length&&!confirm('Replace the schedules shown with this ready-made set?'))return;wd=JSON.parse(JSON.stringify(PRESETS[b.dataset.k].w));wShow(state.tenants.filter(function(x){return x.slug===$('#wform').dataset.s})[0])}
+    else if(a==='wadd'){wRead();var n=1;while(wd.patterns.some(function(p){return p.id==='n'+n}))n++;wd.patterns.push({id:'n'+n,name:'New schedule',type:'timed',start:'08:00',end:'17:00',hours:0,breakMin:60,grace:10});wShow(state.tenants.filter(function(x){return x.slug===$('#wform').dataset.s})[0])}
+    else if(a==='wdel'){wRead();wd.patterns.splice(+b.dataset.i,1);if(!wd.patterns.some(function(p){return p.id===wd.def}))wd.def='';wShow(state.tenants.filter(function(x){return x.slug===$('#wform').dataset.s})[0])}
+    else if(a==='wnone'){wRead();wd.def='';wShow(state.tenants.filter(function(x){return x.slug===$('#wform').dataset.s})[0])}
+    else if(a==='devpw'){dlg('<h2>Developer password: '+esc(t.name)+'</h2><p class="sub">'+(t.hasDev?'This sets a new developer password. The old one stops working at once and anyone signed in as the developer is signed out.':'This organisation has no developer password yet.')+' The organisation cannot change it from inside its own system, so a forgotten password is fixed here. Staff and data are not touched.</p><form id="dpform" data-s="'+esc(s)+'" class="form" style="margin-top:10px"><label style="grid-column:1/-1">New password (optional)<small>At least 8 characters. Leave empty and one is made for you</small><input name="pw" type="text" autocomplete="off" minlength="8"></label><div class="row" style="grid-column:1/-1;justify-content:center"><button type="button" class="btn" data-a="close">Cancel</button><button class="btn primary">Set developer password</button></div></form>')}
+    else if(a==='toggle'){await api('tenants/update',{slug:s,status:t.status==='active'?'suspended':'active'});await refresh()}
+    else if(a==='backup'){var j=await api('export?slug='+encodeURIComponent(s));var blob=new Blob([JSON.stringify({app:'staff-time-keeper',version:2,at:Date.now(),collections:j.collections})],{type:'application/json'});var l=document.createElement('a');l.href=URL.createObjectURL(blob);l.download='backup-'+s+'-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(l);l.click();l.remove()}
+    else if(a==='del'){dlg('<h2>Delete '+esc(t.name)+'?</h2><p class="sub">This permanently deletes all their staff, attendance, leave, pay and settings. Download a backup first. Type <b>'+esc(s)+'</b> to confirm.</p><form id="dform" style="display:grid;gap:10px;margin-top:10px"><input name="c" autocomplete="off"><div class="row"><button type="button" class="btn" data-a="close">Cancel</button><button class="btn warn">Delete for good</button></div><div id="msg"></div></form>');state.deleting=s}
+    else if(a==='addpack'){state.draft.push({id:'',name:'New package',modules:['clock'],price:0,per:'flat',cycle:'month',note:''});render()}
+    else if(a==='rmpack'){state.draft.splice(+b.dataset.i,1);render()}
+    else if(a==='savepacks'){
+      var plans=state.draft.map(function(p){return {id:p.id,name:p.name,modules:p.modules,price:p.price,per:p.per,cycle:p.cycle,note:p.note}});
+      await api('plans/save',{plans:plans,pay:($('#payinfo')||{}).value||''});state.draft=null;await refresh();say('Saved.');var m=$('#msg');if(m){m.style.color='var(--ok)'}
+    }
+  }catch(e){say(e.message||String(e))}
+});
+document.addEventListener('submit',async function(ev){
+  if(ev.target.id!=='dform')return;ev.preventDefault();
+  try{await api('tenants/delete',{slug:state.deleting,confirm:new FormData(ev.target).get('c')});closeDlg();await refresh()}catch(e){say(e.message)}
+},true);
+window.addEventListener('hashchange',function(){render()});
+refresh().catch(function(e){$('#app').innerHTML='<div class="card login"><h2>Cannot reach the server</h2><p class="sub">'+esc(e.message)+'</p></div>'});
+})();
+try{if(navigator.serviceWorker)window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}catch(e){}
+</script></body></html>

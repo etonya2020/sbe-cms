@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Voting</title><meta name="robots" content="noindex"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#F2F4F9;--surface:#fff;--ink:#0A0A0A;--ink2:#4A5468;--line:#D5DAE5;--navy:#0B2A5B;--gold:#B8860B;--bad:#B0281F;--ok:#1B7443}
+@media (prefers-color-scheme:dark){:root{--bg:#060B18;--surface:#0E1830;--ink:#F1F3F8;--ink2:#A4AEC4;--line:#222F4F;--navy:#E0AC1B;--gold:#E0AC1B;--bad:#F28E84;--ok:#5ECB8C}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;text-align:center}
+.wrap{max-width:820px;margin:0 auto}
+h1{font-size:22px;margin:6px 0;color:var(--navy)}h2{font-size:17px;margin:0 0 8px;color:var(--navy)}
+.card{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--gold);border-radius:10px;padding:16px;margin:14px 0}
+label{display:block;text-align:left;font-weight:600;margin:10px 0 4px}
+input{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.orbit{display:inline-block;position:relative;width:30px;height:30px;vertical-align:middle;margin-right:8px;flex:none}.orbit:before{content:'';position:absolute;inset:4px;border:1px dashed var(--gold,#B8860B);border-radius:50%;opacity:.6}.orbit:after{content:'';position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--gold,#B8860B)}.orbit i{position:absolute;inset:0;animation:orb 4s linear infinite}.orbit i img{position:absolute;left:50%;top:0;width:14px;height:14px;margin-left:-7px;border-radius:50%;animation:orbc 4s linear infinite}@keyframes orb{to{transform:rotate(360deg)}}@keyframes orbc{to{transform:rotate(-360deg)}}@media (prefers-reduced-motion:reduce){.orbit i,.orbit i img{animation:none}}@media print{.orbit{display:none}}
+button{font:inherit;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid var(--navy);background:var(--surface);color:var(--navy);cursor:pointer;margin:6px 3px}
+button.p{background:var(--navy);color:#fff}@media (prefers-color-scheme:dark){button.p{color:#0A0A0A}}
+button[aria-pressed=true]{background:var(--navy);color:#fff}
+.err{color:var(--bad);min-height:1.2em;margin-top:8px}
+table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:6px;border-bottom:1px solid var(--line)}th{color:var(--ink2);font-size:12px;text-transform:uppercase}
+td.n,th.n{text-align:right}
+small,.sub{color:var(--ink2)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0}.tiles div{border:1px solid var(--line);border-radius:8px;padding:8px}.tiles b{font-size:18px;display:block}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;border:1px solid var(--line);font-size:12px}
+footer{margin:26px 0 10px;border-top:3px solid var(--gold);padding-top:8px;color:var(--ink2);font-size:12px}
+a{color:var(--navy);font-weight:600}
+@media print{body{background:#fff;color:#000}button,.noprint{display:none!important}.card{border:1px solid #888}}
+
+.cand{display:block;text-align:left;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;cursor:pointer}
+.cand input{width:auto;margin-right:8px}.cand:has(input:checked){border-color:var(--gold);background:var(--bg)}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:10px 0;padding:8px 12px;text-align:left}legend{font-weight:700;color:var(--navy);padding:0 6px}
+.win{font-weight:700;color:var(--ok)}
+</style></head><body><div class="wrap">
+<p class="noprint" style="text-align:left;margin:0 0 8px"><a class="back" href="/">&larr; Back to main dashboard</a></p>
+<h1 id="org">Voting</h1><div class="sub" id="motto"></div>
+<div id="main"></div>
+<p class="noprint"><a class="back" href="/">&larr; Back to main dashboard</a></p>
+<footer id="foot">Developed by: ettylinks.dev@gmail.com | Contact: +254786317916 / +254726960303</footer></div>
+<script>
+(function(){
+var q=new URLSearchParams(location.search),slug=(q.get('c')||'').toLowerCase().replace(/[^a-z0-9-]/g,''),H={'content-type':'application/json'};if(slug)H['x-tenant']=slug;
+var $=function(s){return document.querySelector(s)},esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+[].forEach.call(document.querySelectorAll('a.back'),function(a){a.href=slug?'/c/'+slug+'/':'/'});
+var org='',L=null,sel=null,B=null,voter=null,cred=null,done=false,res=null;
+function api(act,body){return fetch('/api/vote/'+act,{method:'POST',headers:H,body:JSON.stringify(body||{})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j.error&&j.error.message)||'Something went wrong. Try again.');return j})})}
+fetch('/api/tenant',{headers:H}).then(function(r){return r.json()}).then(function(t){if(t&&t.name){org=t.name;$('#org').textContent=t.name+': voting';document.title=t.name+' voting';if(t.brand&&t.brand.motto)$('#motto').textContent=t.brand.motto}}).catch(function(){});
+function load(){api('pub-list').then(function(j){L=j;show()}).catch(function(e){$('#main').innerHTML='<div class="card"><p class="err">'+esc(e.message)+'</p></div>'})}
+function show(){
+ var o='';
+ if(done)o+='<div class="card"><h2>Thank you</h2><p>Your vote has been recorded. Your choices are secret. You cannot vote again in this election.</p><button class="p" data-a="again">Back</button></div>';
+ else if(res)o+=resHtml();
+ else if(B)o+=ballotHtml();
+ else if(sel)o+='<form class="card noprint" id="f"><h2>'+esc(sel.title)+'</h2>'+(sel.desc?'<p class="sub">'+esc(sel.desc)+'</p>':'')+'<p class="sub">Type the student\'s admission number and the voting code on your voting slip.</p><label for="adm">Admission number</label><input id="adm" autocomplete="off" autocapitalize="characters" required><label for="code">Voting code</label><input id="code" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX" required><div class="err" id="err" role="alert"></div><button class="p" type="submit">Continue</button><button type="button" data-a="back">Back</button></form>';
+ else if(L){
+  o+='<div class="card"><h2>Elections open for voting</h2>'+(L.open.length?L.open.map(function(e){return '<p><b>'+esc(e.title)+'</b>'+(e.to?'<br><small>Voting ends '+esc(new Date(e.to).toLocaleString())+'</small>':'')+'<br><button class="p" data-a="pick" data-id="'+esc(e.id)+'">Vote</button></p>'}).join(''):'<p class="sub">No election is open for voting now.</p>')+'<p class="sub">Staff and welfare members vote after signing in on the main dashboard (Elections).</p></div>';
+  o+='<div class="card"><h2>Announced results</h2>'+(L.published.length?L.published.map(function(e){return '<p><b>'+esc(e.title)+'</b><br><button data-a="res" data-id="'+esc(e.id)+'">See results</button></p>'}).join(''):'<p class="sub">No results have been announced yet.</p>')+'</div>';
+ }else o='<p class="sub">Loading…</p>';
+ $('#main').innerHTML=o;
+}
+function ballotHtml(){
+ return '<form class="card" id="bf"><h2>'+esc(B.ballot.title)+'</h2><p class="sub">'+esc(voter.name)+(voter.cls?' · '+esc(voter.cls):'')+'</p>'+B.ballot.posts.map(function(p){return '<fieldset data-post="'+esc(p.id)+'" data-seats="'+p.seats+'"><legend>'+esc(p.name)+' <small>choose '+(p.seats>1?'up to '+p.seats:'one')+'</small></legend>'+p.cands.map(function(c){return '<label class="cand"><input type="'+(p.seats>1?'checkbox':'radio')+'" name="p_'+esc(p.id)+'" value="'+esc(c.id)+'"><b>'+esc(c.name)+'</b>'+(c.cls?' <small>'+esc(c.cls)+'</small>':'')+(c.manifesto?'<br><small>'+esc(c.manifesto)+'</small>':'')+'</label>'}).join('')+'</fieldset>'}).join('')+'<p class="sub">Your vote is secret. You cannot change it after you submit.</p><div class="err" id="err" role="alert"></div><button class="p" type="submit">Submit my vote</button><button type="button" data-a="back">Cancel</button></form>';
+}
+function resHtml(){
+ return '<div class="card"><h2>'+esc(res.title)+'</h2>'+(res.at?'<p class="sub">Announced '+esc(new Date(res.at).toLocaleDateString())+'</p>':'')+res.posts.map(function(p){return '<h2 style="margin-top:14px">'+esc(p.name)+'</h2><table><thead><tr><th class="n">Rank</th><th>Candidate</th>'+(res.showVotes?'<th class="n">Votes</th>':'')+'<th>Result</th></tr></thead><tbody>'+p.rows.map(function(r){return '<tr><td class="n">'+r.rank+'</td><td>'+esc(r.name)+(r.cls?' <small>'+esc(r.cls)+'</small>':'')+'</td>'+(res.showVotes?'<td class="n">'+r.votes+'</td>':'')+'<td class="'+(r.win?'win':'')+'">'+(r.win?'Elected'+(p.unopposed?' unopposed':''):'')+'</td></tr>'}).join('')+'</tbody></table>'}).join('')+'<p class="sub">Turnout: '+res.turnout.voted+' of '+res.turnout.eligible+' ('+res.turnout.pct+'%)</p><button class="noprint" onclick="window.print()">Print</button><button class="noprint" data-a="back">Back</button></div>';
+}
+document.addEventListener('click',function(e){var b=e.target.closest('[data-a]');if(!b)return;var a=b.dataset.a;
+ if(a==='pick'){sel=L.open.filter(function(x){return x.id===b.dataset.id})[0];show()}
+ else if(a==='back'||a==='again'){sel=null;B=null;res=null;done=false;cred=null;load()}
+ else if(a==='res'){api('pub-results',{ev:b.dataset.id}).then(function(j){res=j;show()}).catch(function(er){alert(er.message)})}
+});
+document.addEventListener('submit',function(e){e.preventDefault();var f=e.target,er=$('#err');
+ if(f.id==='f'){er.textContent='';cred={ev:sel.id,adm:$('#adm').value,code:$('#code').value};var btn=f.querySelector('button.p');btn.disabled=true;
+  api('pub-ballot',cred).then(function(j){btn.disabled=false;if(j.voted){er.textContent='A vote has already been cast with this code. Each person may vote only once.';return}B=j;voter=j.voter;show()}).catch(function(x){btn.disabled=false;er.textContent=x.message})}
+ else if(f.id==='bf'){var picks={},bad='';[].forEach.call(f.querySelectorAll('fieldset'),function(s){var v=[].map.call(s.querySelectorAll('input:checked'),function(i){return i.value});if(v.length>+s.dataset.seats)bad='Choose at most '+s.dataset.seats+' for one of the posts.';picks[s.dataset.post]=v});
+  if(bad){er.textContent=bad;return}var any=Object.keys(picks).some(function(k){return picks[k].length});
+  if(!confirm(any?'Submit your vote? You cannot change it afterwards.':'You have not chosen anyone. Submit a blank ballot? You cannot vote again.'))return;
+  var btn2=f.querySelector('button.p');btn2.disabled=true;
+  api('pub-cast',{ev:cred.ev,adm:cred.adm,code:cred.code,picks:picks}).then(function(){done=true;B=null;cred=null;show()}).catch(function(x){btn2.disabled=false;er.textContent=x.message})}
+});
+load();
+})();
+</script></body></html>
