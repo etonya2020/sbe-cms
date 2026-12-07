@@ -3,7 +3,7 @@ main = "src/worker.js"
 compatibility_date = "2025-09-01"
 
 # Your own domain (free plan): after the first deploy, remove the # at the start of the next line, save, and upload again.
-# routes = [{ pattern = "business.ettylinks-tech.co.ke", custom_domain = true }]
+routes = [{ pattern = "business.ettylinks-tech.co.ke", custom_domain = true }]
 
 # Edition: this deployment is the Small Business Enterprise and Chama Management System.
 [vars]
