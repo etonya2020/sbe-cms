@@ -507,7 +507,7 @@ async function dash(env, who) {
 export async function chamaHook(env, kind, token, act, body) {
   if (!hasMod(env, 'chama')) return J({ ResultCode: 1, ResultDesc: 'Not available' }, 403);
   const cfg = await cfgOf(env); if (!tokOk(cfg.c2bToken, token)) return J({ ResultCode: 1, ResultDesc: 'Denied' }, 403);
-  if (kind === 'c2b') return J(act === 'validation' ? { ResultCode: 0, ResultDesc: 'Accepted' } : await c2bConfirm(env, body || {}));
+  if (kind === 'c2b') { const r = J(act === 'validation' ? { ResultCode: 0, ResultDesc: 'Accepted' } : await c2bConfirm(env, body || {})); await chamaSync(env); return r; }
   return J(await stkCallback(env, body || {}));
 }
 
@@ -738,8 +738,77 @@ async function tillAct(env, act, b, w) {
   fail('not_found', 'Unknown action.');
 }
 
-/* ---------- route ---------- */
+
+/* ---------- posting to Accounts ----------
+   The chama's own records are the books. After every change the system works out, as at each date, what the chama holds and owes (cash, M-Pesa, bank,
+   loans to members, member savings, wallets, payouts waiting) and what it has earned and spent (loan interest, fees, fines and penalties, interest and
+   dividends paid, benefits, running costs, bad debts). The difference from what was last posted becomes a balanced journal dated that day. If an old entry
+   is later reversed, the correction is posted on the day it is made. Anything the engine cannot explain goes to a visible “Chama suspense” account. */
+const CMACC = { cmLoans: ['1260', 'Loans to chama members', 'asset'], cmSavings: ['2500', 'Member savings held', 'liability'], cmWallet: ['2510', 'Member wallet accounts', 'liability'], cmPayable: ['2520', 'Payouts due to members', 'liability'], cmSusp: ['2590', 'Chama suspense (to be explained)', 'liability'], cmIntInc: ['4910', 'Loan interest from members', 'income'], cmFeeInc: ['4920', 'Chama fees, fines and penalties', 'income'], cmDivExp: ['5910', 'Interest and dividends paid to members', 'expense'], cmExp: ['5930', 'Chama running costs', 'expense'], cmBad: ['5940', 'Loans written off', 'expense'] };
+const CMKEYS = ['cash', 'mpesa', 'bank', ...Object.keys(CMACC)];
+function loanRatio(l) { const sc = l.sched || [], pr = sc.reduce((a, r) => a + (r.prin || 0), 0), it = sc.reduce((a, r) => a + (r.int || 0), 0); return pr + it > 0 ? pr / (pr + it) : 1; }
+function cmTarget(c, D) {
+  const T = {}; CMKEYS.forEach((k) => (T[k] = 0)); const chn = (v) => (v === 'cheque' ? 'bank' : v === 'mpesa' || v === 'bank' ? v : 'cash');
+  for (const p of c.pay) if (live(p) && p.day <= D) { T[chn(p.via)] += p.amt; for (const a of p.alloc || []) if (a.k === 'charge' || a.k === 'reg') T.cmFeeInc -= a.amt; }
+  for (const s of c.sv) if (s.day <= D) { if (s.acct === 'wallet') T.cmWallet -= s.amt; else T.cmSavings -= s.amt; if (s.kind === 'interest' || s.kind === 'dividend') T.cmDivExp += s.amt; }
+  for (const x of c.w) {
+    if (x.internal || x.day > D) continue; const paid = x.status === 'paid' && (x.paidDay || x.day) <= D;
+    if (paid) T[chn(x.via)] -= x.amt; else T.cmPayable -= x.amt;
+    if (x.kind === 'dividend') T.cmDivExp += x.amt;
+  }
+  for (const x of c.x) if (x.day <= D) { if (x.kind === 'expense') { T[chn(x.via)] -= x.amt; T.cmExp += x.amt; } else { T[chn(x.from)] -= x.amt; T[chn(x.to)] += x.amt; } }
+  for (const l of c.loans) {
+    if (!l.disb || l.disb.day > D || !['disbursed', 'cleared', 'writtenoff'].includes(l.status)) continue; const P = l.principal || l.amtOk || 0, ratio = loanRatio(l), wo = l.status === 'writtenoff' ? l.woDay : '';
+    T.cmLoans += P; T.cmFeeInc -= l.disb.fee || 0;
+    const reps = c.lr.filter((r) => r.loan === l.id && r.day <= D); let prin = 0, rest = 0;
+    for (const r of reps) { if (wo && r.day > wo) rest += r.amt; else prin += r.amt * ratio; }
+    const cleared = l.status === 'cleared' && l.cleared && l.cleared <= D; if (cleared) prin = P;
+    const paidAll = reps.filter((r) => !(wo && r.day > wo)).reduce((a, r) => a + r.amt, 0);
+    prin = Math.min(prin, P); T.cmLoans -= prin; T.cmIntInc -= Math.max(0, paidAll - prin);
+    if (wo && wo <= D) { const bad = Math.max(0, P - prin); T.cmLoans -= bad; T.cmBad += bad - rest; }
+  }
+  Object.keys(T).forEach((k) => (T[k] = r2(T[k]))); T.cmSusp = r2(-Object.keys(T).filter((k) => k !== 'cmSusp').reduce((a, k) => a + T[k], 0)); return T;
+}
+async function cmEnsureAccounts(env, acc) {
+  const rows = (await env.DB.prepare("SELECT id, data FROM docs WHERE tn=? AND col='acc' AND id LIKE 'ac\\_%' ESCAPE '\\'").bind(env.T).all()).results.map((r) => ({ id: r.id, ...JSON.parse(r.data) })), M = { ...acc.map }, stm = []; let changed = false;
+  for (const [k, [code, name, type]] of Object.entries(CMACC)) {
+    if (M[k] && rows.some((a) => a.id === M[k])) continue; let a = rows.find((x) => x.code === code && x.type === type);
+    if (!a) { const id = 'ac_CM' + code + rnd(3); a = { id, t: 'ac', code, name, type, kind: '', active: true }; stm.push(putStmt(env, 'acc', id, { t: 'ac', code, name, type, kind: '', active: true })); }
+    M[k] = a.id; changed = true;
+  }
+  for (const k of ['cash', 'mpesa', 'bank']) if (!M[k]) return { reason: 'Map the cash, M-Pesa and bank accounts in Accounts, Setup, first.' };
+  return { map: M, stm, changed };
+}
+export async function chamaSync(env, o) {
+  try {
+    if (!hasMod(env, 'chama') || !hasMod(env, 'accounts')) return { skipped: true };
+    const acc = await getDoc(env, 'acc/cfg'); if (!acc || !acc.map) return { reason: 'Accounts is not set up yet.' }; if (acc.post && acc.post.chama === false) return { skipped: true };
+    const st = (await getDoc(env, 'cm/post')) || {}, rv = (await env.DB.prepare("SELECT n FROM revs WHERE tn=? AND col='cm'").bind(env.T).first()) || { n: 0 };
+    if (!(o && o.force) && st.rev === rv.n && st.ok) return { same: true };
+    const ens = await cmEnsureAccounts(env, acc); if (ens.reason) { await env.DB.batch([putStmt(env, 'cm', 'post', { ...st, ok: false, reason: ens.reason })]); return { reason: ens.reason }; }
+    const c = await load(env); c.loans = c.loans; const asat = await today(env), last = st.last || '0000-00-00';
+    const days = [...new Set([...c.pay.map((p) => p.day), ...c.sv.map((s) => s.day), ...c.w.map((x) => x.day), ...c.w.map((x) => x.paidDay), ...c.x.map((x) => x.day), ...c.loans.map((l) => l.disb && l.disb.day), ...c.loans.map((l) => l.cleared), ...c.loans.map((l) => l.woDay), ...c.lr.map((r) => r.day)].filter((d) => d && d > last && d <= asat))].sort();
+    let P = st.bal ? { ...st.bal } : {}; const stm = [], jn = []; const M = ens.map;
+    const post = (date, T, why) => {
+      const lines = []; for (const k of Object.keys(T)) { const d = r2(T[k] - (P[k] || 0)); if (Math.abs(d) > 0.004) lines.push({ acc: M[k], dr: d > 0 ? d : 0, cr: d < 0 ? -d : 0 }); }
+      if (lines.length) { const lock = acc.lock && date <= acc.lock, dt = lock ? asat : date; stm.push(putStmt(env, 'acc', 'aj_cm' + dt.replace(/-/g, '') + rnd(4), { t: 'aj', date: dt, no: 'CH-' + dt, desc: 'Chama ' + why + (lock ? ' (period closed: posted today)' : ''), lines, auto: 'chama', src: 'chama', at: Date.now(), by: 'Chama' })); jn.push(date); }
+      P = { ...T };
+    };
+    if (st.last) post(asat, cmTarget(c, st.last), 'correction of earlier records');
+    for (const d of days) post(d, cmTarget(c, d), 'day ' + d);
+    const lastDay = days.length ? days[days.length - 1] : st.last || '';
+    await env.DB.batch([...ens.stm, ...(ens.changed ? [putStmt(env, 'acc', 'cfg', { ...acc, map: M })] : []), ...stm, ...(stm.length ? [bump(env, 'acc')] : []), putStmt(env, 'cm', 'post', { t: 'post', ok: true, rev: rv.n, last: lastDay, bal: P, at: Date.now(), susp: P.cmSusp || 0, reason: '' })]);
+    return { ok: true, journals: jn.length, suspense: P.cmSusp || 0 };
+  } catch (e) { try { await env.DB.batch([putStmt(env, 'cm', 'post', { t: 'post', ok: false, reason: 'Posting failed: ' + ((e && e.message) || 'error') })]); } catch (e2) {} return { reason: 'failed' }; }
+}
 export async function chamaRoute(req, env, path, b, who) {
+  const r = await chamaRoute0(req, env, path, b, who);
+  if (req.method === 'POST' && !/\/(cfg|members|loans|stmt|wallets|so-list|tl-state|payouts|expenses|dividends|meetings|report|post-state)$/.test(path)) await chamaSync(env);
+  return r;
+}
+
+/* ---------- route ---------- */
+async function chamaRoute0(req, env, path, b, who) {
   needMod(env, 'chama');
   if (!who || who.lvl < 1) fail('unauthenticated', 'Sign in first.');
   need(isOfficer(who) || isCommittee(who) || isTeller(who), 'You have no chama rights.');
@@ -784,6 +853,8 @@ export async function chamaRoute(req, env, path, b, who) {
     case 'meet-close': return J(await meetClose(env, b, who));
     case 'meet-minutes': return J(await meetMinutes(env, b, who));
     case 'meet-del': return J(await meetDel(env, b, who));
+    case 'post-state': { const st = (await getDoc(env, 'cm/post')) || {}; return J({ ok: st.ok === true, reason: st.reason || '', last: st.last || '', suspense: st.susp || 0, at: st.at || 0 }); }
+    case 'post-now': { need(isOfficer(who), 'Only the treasurer posts to Accounts.'); const r = await chamaSync(env, { force: true }); return J({ ok: !r.reason, ...r }); }
     case 'wallets': return J(await walletList(env, b));
     case 'wallet-tx': return J(await walletTx(env, b, who, null));
     case 'so-list': return J(await soList(env));

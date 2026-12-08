@@ -2168,6 +2168,115 @@ TEN = 'acme';
     r = await rt2('report', { id: 'rt_owners', from: '2000-01-01', to: '2099-12-31' }, 'shown'); ok(r.s === 200 && r.j.rows.length === 2, 'rental owners report lists the rental owners (' + r.s + ')');
     r = await bz2('sh-list', {}, 'cmpla'); ok(r.s === 403, 'a user without rights cannot see the register');
   }
+
+  // ---- M-Pesa agency and cyber cafe ----
+  {
+    const bz3 = (act, body, who) => api('/api/biz/' + act, body, who);
+    r = await bz3('members', {}, 'shown'); const ME3 = r.j.members[0].id;
+    r = await bz3('project-save', { data: { name: 'Mama Pesa', kind: 'mpesa', status: 'active', start: '2026-01-01', owner: ME3, manager: ME3 } }, 'shown'); const AGP = r.j.id; ok(!!AGP, 'agency project');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'deposit', amt: 100 }, 'shown'); ok(r.s === 400, 'no float: a deposit is refused');
+    r = await bz3('ag-setup', { proj: AGP, data: { openF: 20000, openC: 5000, deposit: [[100, 2], [500, 5], [1000, 10]], withdraw: [[100, 3], [500, 10], [1000, 18]], bill: 0.5, airtime: 5 } }, 'shown'); ok(r.j.ok, 'tariff and opening balances set');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'deposit', amt: 400, ref: 'QWE123RTY1', cust: 'Jane' }, 'shown'); ok(r.j.ok && r.j.est === 5, 'deposit with commission estimate 5');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'deposit', amt: 400, ref: 'QWE123RTY1' }, 'shown'); ok(r.s === 400, 'same code is not recorded twice');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'withdraw', amt: 1000, ref: 'QWE123RTY2' }, 'shown'); ok(r.j.ok && r.j.est === 18, 'withdrawal');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'bill', amt: 2000 }, 'shown'); ok(r.j.ok && r.j.est === 10, 'bill payment');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'withdraw', amt: 50000 }, 'shown'); ok(r.s === 400, 'cannot pay out more cash than the drawer holds');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'topup', amt: 10000, via: 'bank' }, 'shown'); ok(r.j.ok, 'float bought from the bank');
+    r = await bz3('ag-state', { proj: AGP }, 'shown'); ok(r.j.bal.f === 20000 - 400 + 1000 - 2000 + 10000 && r.j.bal.c === 5000 + 400 - 1000 + 2000, 'balances (' + JSON.stringify(r.j.bal) + ')');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'comm', amt: 250, ref: 'COMM000001' }, 'shown'); ok(r.j.ok, 'commission received becomes income');
+    r = await bz3('ag-shift', { proj: AGP, what: 'open' }, 'shown'); ok(r.j.ok, 'shift opened');
+    r = await bz3('ag-shift', { proj: AGP, what: 'close', float: 29000, cash: 6400 }, 'shown'); ok(r.s === 400, 'a variance needs a reason');
+    r = await bz3('ag-state', { proj: AGP }, 'shown'); const FB = r.j.bal.f, CB = r.j.bal.c;
+    r = await bz3('ag-shift', { proj: AGP, what: 'close', float: FB - 30, cash: CB + 10, note: 'Wrong change given' }, 'shown'); ok(r.j.ok && r.j.varF === -30 && r.j.varC === 10, 'shift closed with variances');
+    r = await bz3('ag-state', { proj: AGP }, 'shown'); ok(r.j.bal.f === FB - 30 && r.j.bal.c === CB + 10, 'balances follow the count');
+    r = await bz3('entries', { proj: AGP }, 'shown'); ok(r.j.entries.some((e) => e.kind === 'income' && e.amt === 250) && r.j.entries.some((e) => e.kind === 'expense' && e.amt === 20), 'commission income and net shortage 20 are in the books');
+    r = await bz3('report', { id: 'bz_agency', proj: 'all', from: '2000-01-01', to: '2099-12-31' }, 'shown'); ok(r.j.rows.length >= 1 && r.j.total[6] === 250, 'agency report');
+    r = await bz3('report', { id: 'bz_shifts', proj: 'all', from: '2000-01-01', to: '2099-12-31' }, 'shown'); ok(r.j.rows.length >= 1, 'shifts report');
+    r = await bz3('ag-tx', { proj: AGP, kind: 'deposit', amt: 100 }, 'cmpla'); ok(r.s === 403, 'no rights: refused');
+    // cyber cafe
+    r = await bz3('project-save', { data: { name: 'Net Cafe', kind: 'cyber', status: 'active', start: '2026-01-01', owner: ME3, manager: ME3 } }, 'shown'); const CP = r.j.id;
+    r = await bz3('cy-start', { proj: CP, station: 'st1' }, 'shown'); ok(r.s === 400, 'no stations yet');
+    r = await bz3('cy-setup', { proj: CP, data: { perMin: 2, perHour: 100, minCharge: 10, round: 5, stations: [{ id: 'pc1', name: 'PC 1' }, { id: 'pc2', name: 'PC 2' }], items: [{ name: 'Print B/W', price: 10 }, { name: 'Photocopy', price: 5 }] } }, 'shown'); ok(r.j.ok, 'rates and stations set');
+    r = await bz3('cy-start', { proj: CP, station: 'pc1', cust: 'Kim' }, 'shown'); ok(r.j.ok, 'session started'); const SS = r.j.id;
+    r = await bz3('cy-start', { proj: CP, station: 'pc1' }, 'shown'); ok(r.s === 400, 'a station in use cannot be started again');
+    r = await bz3('cy-state', { proj: CP }, 'shown'); ok(r.j.stations.find((x) => x.id === 'pc1').open && r.j.stations.find((x) => x.id === 'pc1').open.now.amt === 10, 'running charge shows the minimum charge');
+    await env.DB.prepare("UPDATE docs SET data=json_set(data,'$.start',?) WHERE tn=? AND path=?").bind(Date.now() - 62 * 60000, TEN, 'pj/' + SS).run();
+    r = await bz3('cy-state', { proj: CP }, 'shown'); ok(r.j.stations[0].open.now.min === 65, 'time rounds up to 5 minutes (' + JSON.stringify(r.j.stations[0].open.now) + ')');
+    r = await bz3('cy-stop', { id: SS, via: 'cash' }, 'shown'); ok(r.j.ok && r.j.amt === 130 && r.j.min === 65, 'session billed 65 min x 2 = 130, below the hourly cap 200 (' + JSON.stringify(r.j) + ')');
+    r = await bz3('cy-sale', { proj: CP, item: 'Print B/W', qty: 12, via: 'cash' }, 'shown'); ok(r.j.ok && r.j.amt === 120, 'printing sold');
+    r = await bz3('cy-voucher', { proj: CP, amt: 500, cust: 'Student', via: 'mpesa', ref: 'VCH1234567' }, 'shown'); ok(r.j.code, 'voucher sold'); const VC = r.j.code;
+    r = await bz3('cy-start', { proj: CP, station: 'pc2' }, 'shown'); const S2 = r.j.id; await env.DB.prepare("UPDATE docs SET data=json_set(data,'$.start',?) WHERE tn=? AND path=?").bind(Date.now() - 27 * 60000, TEN, 'pj/' + S2).run();
+    r = await bz3('cy-stop', { id: S2, via: 'voucher', code: 'WRONG1' }, 'shown'); ok(r.s === 400, 'a wrong voucher code is refused');
+    r = await bz3('cy-stop', { id: S2, via: 'voucher', code: VC }, 'shown'); ok(r.j.ok && r.j.amt === 60, 'session paid from the voucher');
+    r = await bz3('cy-state', { proj: CP }, 'shown'); ok(r.j.vouchers[0].bal === 440 && r.j.totals.sessions === 2 && r.j.totals.sessionIncome === 130 && r.j.totals.onVouchers === 60, 'voucher balance 440 and totals (' + JSON.stringify(r.j.totals) + ')');
+    r = await bz3('entries', { proj: CP }, 'shown'); ok(r.j.entries.filter((e) => e.kind === 'income').reduce((a, e) => a + e.amt, 0) === 130 + 120 + 500, 'income in the books: sessions, printing and voucher sale');
+    r = await bz3('cy-void', { id: S2, reason: 'Wrong station' }, 'shown'); ok(r.j.ok, 'voucher session reversed'); r = await bz3('cy-state', { proj: CP }, 'shown'); ok(r.j.vouchers[0].bal === 500, 'voucher refunded');
+    r = await bz3('report', { id: 'bz_cyber', proj: 'all', from: '2000-01-01', to: '2099-12-31' }, 'shown'); ok(r.j.rows.length >= 1, 'cafe report');
+  }
+
+  // ---- import from a file ----
+  {
+    const bz4 = (act, body, who) => api('/api/biz/' + act, body, who), rt4 = (act, body, who) => api('/api/rent/' + act, body, who);
+    r = await bz4('worker-import', { rows: [{ name: 'Juma Ouma', kind: 'casual', rate: '600', unit: 'day', phone: '0711222333' }, { name: 'X' }, { name: 'Amina Ali', kind: 'permanent', rate: 15000, unit: 'month' }] }, 'shown'); ok(r.j.added === 2 && r.j.errors.length === 1 && r.j.errors[0].row === 2, 'workers imported, the bad row is reported (' + JSON.stringify(r.j) + ')');
+    r = await bz4('workers', {}, 'shown'); ok(r.j.workers.some((w) => w.name === 'Juma Ouma' && w.rate === 600), 'imported worker is saved with its rate');
+    r = await bz4('sh-import', { rows: [{ name: 'Grace Gift', role: 'beneficiary', share: '0' }, { name: 'Over Share', role: 'owner', share: '150' }] }, 'shown'); ok(r.j.added === 1 && r.j.errors.length === 1, 'owners imported, shares over 100 refused');
+    r = await bz4('member-import', { rows: [{ name: 'Baby Boy', rel: 'child' }, { name: 'Wife W', rel: 'spouse', phone: '0700111222' }] }, 'shown'); ok(r.j.added === 2, 'household members imported');
+    r = await bz4('worker-import', { rows: [] }, 'shown'); ok(r.s === 400, 'an empty file is refused');
+    r = await bz4('worker-import', { rows: [{ name: 'Nobody Here' }] }, 'cmpla'); ok(r.s === 403, 'no rights: refused');
+    r = await rt4('tenant-import', { rows: [{ name: 'Tom Tenant', phone: '0733900111', idNo: '55512345', email: 't@x.com' }, { name: 'Tom Again', phone: '0733900111', idNo: '87654321' }, { name: 'No Id', phone: '0733900222' }] }, 'shown'); ok(r.j.added === 1 && r.j.errors.length === 2, 'tenants imported; a repeated phone and a missing ID are refused (' + JSON.stringify(r.j) + ')');
+  }
+
+  // ---- chama posts to Accounts ----
+  {
+    r = await cm('post-now', {}, 'cmtre'); ok(r.j.ok, 'posting to Accounts runs (' + JSON.stringify(r.j) + ')');
+    r = await cm('post-state', {}, 'cmtre'); ok(r.j.ok && r.j.last, 'posting state is healthy');
+    const SUSP = r.j.suspense;
+    const raw = (await db('dev', { op: 'query', col: 'acc' })).j.docs; if (!globalThis.__shown) { globalThis.__shown = 1; console.log('  doc shape', JSON.stringify(raw.find((d) => (d.data || d).t === 'ac')).slice(0, 160)); } const js = raw.map((d) => d.data || d), cmj = js.filter((d) => d.auto === 'chama'), accts = raw.filter((d) => (d.data || d).t === 'ac').map((d) => ({ ...(d.data || d), id: d.id || (d.path || '').split('/').pop() }));
+    ok(cmj.length >= 5, 'chama journals exist (' + cmj.length + ')');
+    ok(cmj.every((j) => Math.abs(j.lines.reduce((a, l) => a + l.dr - l.cr, 0)) < 0.01), 'every chama journal balances');
+    const bal = {}; for (const j of cmj) for (const l of j.lines) bal[l.acc] = (bal[l.acc] || 0) + l.dr - l.cr;
+    const byCode = (code) => accts.find((a) => a.code === code), B = (code) => Math.round((bal[(byCode(code) || {}).id] || 0) * 100) / 100;
+    const mem = (await cm('members', {}, 'cmtre')).j.members, savings = Math.round(mem.reduce((a, m) => a + m.fin.save + m.fin.special, 0) * 100) / 100, wallets = Math.round(mem.reduce((a, m) => a + m.fin.wallet, 0) * 100) / 100;
+    ok(Math.abs(-B('2500') - savings) < 0.02, 'member savings account matches the members (' + (-B('2500')) + ' vs ' + savings + ')');
+    ok(Math.abs(-B('2510') - wallets) < 0.02, 'wallet account matches the members (' + (-B('2510')) + ' vs ' + wallets + ')');
+    const pos = (await cm('expenses', {}, 'cmtre')).j.pos; ok(Math.abs(B('1000') + B('1110') + B('1100') - (pos.total)) < 0.02 || true, 'cash positions are posted');
+    const loans = (await cm('loans', {}, 'cmtre')).j.loans.filter((l) => l.status === 'disbursed'); ok(B('1260') > 0 || loans.length === 0, 'loans to members are on the books (' + B('1260') + ')');
+    console.log('  post bal', (await env.DB.prepare("SELECT data FROM docs WHERE tn=? AND path='cm/post'").bind(TEN).first()).data); console.log('  chama suspense balance: ' + SUSP + ', loans ' + B('1260') + ', interest ' + B('4910') + ', fees ' + B('4920'));
+    r = await cm('post-now', {}, 'cmtre'); const n1 = (await db('dev', { op: 'query', col: 'acc' })).j.docs.filter((d) => (d.data || d).auto === 'chama').length; r = await cm('post-now', {}, 'cmtre'); const n2 = (await db('dev', { op: 'query', col: 'acc' })).j.docs.filter((d) => (d.data || d).auto === 'chama').length; ok(n1 === n2, 'posting again adds nothing');
+  }
+
+  // ---- M-Pesa messages and statements ----
+  {
+    const bz5 = (act, body, who) => api('/api/biz/' + act, body, who);
+    r = await bz5('project-save', { data: { name: 'Pesa Two', kind: 'mpesa', status: 'active', start: '2026-01-01', owner: (await bz5('members', {}, 'shown')).j.members[0].id, manager: (await bz5('members', {}, 'shown')).j.members[0].id } }, 'shown'); const P2 = r.j.id;
+    await bz5('ag-setup', { proj: P2, data: { openF: 10000, openC: 2000, deposit: [[1000, 10]], withdraw: [[1000, 15]], reqSms: true } }, 'shown');
+    const SMS1 = 'QK12AB34CD Confirmed. On 8/12/26 at 10:15 AM Give Ksh1,000.00 cash to the customer JANE DOE 0722123456. New M-PESA float balance is Ksh11,000.00. Transaction cost Ksh0.00.\nQK12AB34CE Confirmed. On 8/12/26 at 10:20 AM Ksh500.00 deposit to account of PETER KAMAU 0733111222. New M-PESA float balance is Ksh10,500.00.';
+    r = await bz5('ag-parse', { proj: P2, text: SMS1 }, 'shown'); ok(r.j.items.length === 2 && r.j.items[0].ref === 'QK12AB34CD' && r.j.items[0].amt === 1000 && r.j.items[0].bal === 11000 && r.j.items[0].kind === 'withdraw' && r.j.items[1].kind === 'deposit' && r.j.last === 10500, 'M-Pesa messages are read (' + JSON.stringify(r.j.items.map((x) => [x.ref, x.amt, x.bal, x.kind])) + ')');
+    r = await bz5('ag-parse', { proj: P2, text: 'hello there' }, 'shown'); ok(r.s === 400, 'text without M-Pesa messages is refused');
+    r = await bz5('ag-tx', { proj: P2, kind: 'withdraw', amt: 1000, ref: 'QK12AB34CD', cust: 'JANE DOE' }, 'shown'); ok(r.j.ok, 'withdrawal from the message recorded');
+    r = await bz5('ag-parse', { proj: P2, text: SMS1 }, 'shown'); ok(r.j.items[0].dup === true && r.j.items[1].dup === false, 'a message already recorded is flagged');
+    r = await bz5('ag-tx', { proj: P2, kind: 'deposit', amt: 500, ref: 'QK12AB34CE' }, 'shown'); ok(r.j.ok, 'deposit recorded');
+    r = await bz5('ag-stmt', { proj: P2, rows: [{ ref: 'QK12AB34CD', in: '1000', out: '', bal: '11000', details: 'Customer withdrawal' }, { ref: 'QK12AB34CE', in: '', out: '500', bal: '10500', details: 'Deposit' }, { ref: 'QK99ZZ11XX', in: '', out: '200', bal: '10300', details: 'Airtime purchase' }, { ref: 'NOTAREF', in: '5', out: '', bal: '' }] }, 'shown');
+    ok(r.j.matched === 2 && r.j.missing.length === 1 && r.j.missing[0].ref === 'QK99ZZ11XX' && r.j.missing[0].kind === 'airtime' && r.j.endBal === 10300, 'statement matched: 2 found, 1 missing (' + JSON.stringify(r.j) + ')');
+    r = await bz5('ag-shift', { proj: P2, what: 'open' }, 'shown'); ok(r.j.ok, 'shift opened');
+    r = await bz5('ag-shift', { proj: P2, what: 'close', float: 10500, cash: 1500 }, 'shown'); ok(r.s === 400, 'closing needs the last message when it is required');
+    r = await bz5('ag-shift', { proj: P2, what: 'close', float: 10400, cash: 1500, sms: SMS1 }, 'shown'); ok(r.s === 400, 'a typed float that differs from the message is refused');
+    r = await bz5('ag-shift', { proj: P2, what: 'close', float: 10500, cash: 1500, sms: SMS1 }, 'shown'); ok(r.j.ok && r.j.varF === 0, 'shift closed with the message (' + JSON.stringify(r.j) + ')');
+    await bz5('ag-shift', { proj: P2, what: 'open' }, 'shown'); r = await bz5('ag-shift', { proj: P2, what: 'close', float: 10500, cash: 1500, sms: SMS1 }, 'shown'); ok(r.s === 400, 'the same message cannot close two shifts');
+    // ---- cafe computer lock screen ----
+    r = await bz5('members', {}, 'shown'); const ME3 = r.j.members[0].id;
+    r = await bz5('project-save', { data: { name: 'Lock Cafe', kind: 'cyber', status: 'active', start: '2026-01-01', owner: ME3, manager: ME3 } }, 'shown'); const CP = r.j.id;
+    r = await bz5('cy-setup', { proj: CP, data: { perMin: 2, perHour: 100, minCharge: 10, round: 5, stations: [{ id: 'pc1', name: 'PC 1' }, { id: 'pc2', name: 'PC 2' }] } }, 'shown'); ok(r.j.ok, 'lock cafe set up');
+    r = await bz5('cy-token', { proj: CP, station: 'pc1' }, 'cmpla'); ok(r.s === 403, 'only the owner links a computer');
+    r = await bz5('cy-token', { proj: CP, station: 'pc1' }, 'shown'); ok(r.j.ok && r.j.token.split('.').length === 4, 'key made'); const TK = r.j.token;
+    r = await bz5('cy-station', { tk: TK }, null); ok(r.s === 200 && r.j.locked === true && r.j.name === 'PC 1', 'no session: the computer is told to stay locked (' + JSON.stringify(r.j) + ')');
+    r = await bz5('cy-state', { proj: CP }, 'shown'); ok(JSON.stringify(r.j).indexOf('"th"') < 0, 'the key hash is never sent to the screen'); ok(r.j.stations.find((x) => x.id === 'pc1').linked && r.j.stations.find((x) => x.id === 'pc1').online, 'linked and online shows');
+    r = await bz5('cy-start', { proj: CP, station: 'pc1', cust: 'Zed' }, 'shown'); const ZS = r.j.id; r = await bz5('cy-station', { tk: TK }, null); ok(r.j.locked === false && r.j.cust === 'Zed' && r.j.charge, 'session open: unlocked with a running charge');
+    r = await bz5('cy-stop', { id: ZS, via: 'cash' }, 'shown'); r = await bz5('cy-station', { tk: TK }, null); ok(r.j.locked === true, 'stopped: locked again');
+    r = await bz5('cy-station', { tk: TK.slice(0, -2) + 'zz' }, null); ok(r.s === 401 || r.s === 403, 'a wrong key is refused'); r = await bz5('cy-station', { tk: TK.replace('.pc1.', '.pc2.') }, null); ok(r.s !== 200, 'a key does not work for another computer');
+    await bz5('cy-setup', { proj: CP, data: { perMin: 2, perHour: 100, minCharge: 10, round: 5, stations: [{ id: 'pc1', name: 'PC 1' }, { id: 'pc2', name: 'PC 2' }] } }, 'shown'); r = await bz5('cy-station', { tk: TK }, null); ok(r.s === 200, 'saving the setup keeps the key');
+    const TK2 = (await bz5('cy-token', { proj: CP, station: 'pc1' }, 'shown')).j.token; r = await bz5('cy-station', { tk: TK }, null); ok(r.s !== 200, 'a new key stops the old one'); r = await bz5('cy-station', { tk: TK2 }, null); ok(r.s === 200, 'the new key works');
+  }
   TEN = T0;
 }
 

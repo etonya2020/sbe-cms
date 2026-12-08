@@ -2,6 +2,24 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. Bump `version` in `package.json` for every release and add a line here.
 
+## 1.4.1 — Cafe lock cannot be stopped by customers
+
+- Replaced the lock script with `tools/install-station.ps1`: one-time install per computer; the helper runs as SYSTEM from a protected folder, key stored encrypted for the machine, disconnects the session (programs kept) when no session is open or the connection is lost. Not tested on real Windows here.
+
+## 1.4.0 — Closing the limits: Accounts posting, M-Pesa checks, cafe lock
+
+- Chama savings, loans, interest, fines, wallets and tills now post to Accounts automatically as balanced journals, with corrections instead of edits and a visible suspense account.
+- M-Pesa agency: paste messages and import a statement to find missing, extra or differing transactions; the last message can be required to close a shift, and one message closes only one shift.
+- Cyber cafe: each computer can be linked with its own key (stored only as a hash). A lock-screen page (/station/) shows locked or the running time and charge, and `tools/lock-helper.ps1` locks Windows when no session is open or the connection is lost. Not tested on a real Windows computer here.
+- Not built: live M-Pesa balance from Safaricom (needs Daraja credentials).
+
+## 1.3.0 — M-Pesa agency, cyber cafe, import from file
+
+- M-Pesa agency: float and cash-drawer balances, deposits, withdrawals, airtime, bill payments, float bought and returned, banking, own commission tariff (estimates), commission received as income, shift open and blind close with variance posted as overage or shortage, daily and shift reports.
+- Cyber cafe: rate card (per minute or hour, minimum, round-up), computers, timed sessions with a running charge, printing and other item sales, prepaid vouchers, reversals, daily report; income posts to the project and Accounts.
+- Import from a file (CSV, tab-separated, JSON or pasted rows) for tenants, chama members, workers, household members and owners/directors/beneficiaries: columns matched by heading, preview, row-by-row checking with reasons for refused rows.
+- Owner shares and fees outside 0 to 100 are now refused instead of being treated as 0.
+
 ## 1.2.0 — Chama banking, owners register, side businesses
 
 - Chama: member wallet accounts; loans can be paid into the wallet or out to a different M-Pesa, paybill or bank account; deposits, withdrawals and member-to-member transfers; wallet paid out at exit.

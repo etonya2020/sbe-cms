@@ -8,7 +8,7 @@
 //  - the tenant portal opens only with phone number and the tenant's own code, with limits on wrong tries
 //  - every invoice, payment, refund and deposit movement posts to Accounts when the rental accounts are mapped
 import { stakeCalc } from './biz.js';
-import { J, fail, hasRight, hasMod, needMod, getDoc, putStmt, bump, rnd, throttle, clearThrottle, same } from './lib.js';
+import { importRows, J, fail, hasRight, hasMod, needMod, getDoc, putStmt, bump, rnd, throttle, clearThrottle, same } from './lib.js';
 import { localDate } from './kiosk-logic.js';
 import { r2, addMonths, daysBetween } from './chcalc.js';
 
@@ -441,6 +441,7 @@ export async function rentRoute(req, env, path, b, who) {
     case 'unit-save': return J(await unitSave(env, b, who));
     case 'unit-import': return J(await unitImport(env, b, who));
     case 'tenants': { const ts = (await all(env, 't')).sort((a, c) => a.name.localeCompare(c.name)), ags = (await all(env, 'ag')).filter((a) => a.status === 'active'), ivs = (await all(env, 'iv')).filter((i) => i.status === 'open'); return J({ tenants: ts.map((t) => ({ ...t, code: isMgr(who) ? t.code : '', units: ags.filter((a) => a.tenant === t.id).map((a) => a.unitNo), balance: r2(ivs.filter((i) => i.tenant === t.id).reduce((a, i) => a + bal(i), 0) - (t.credit || 0)) })) }); }
+    case 'tenant-import': return J(await importRows(b.rows, (r) => tenantSave(env, { data: r, src: 'import' }, who)));
     case 'tenant-save': return J(await tenantSave(env, b, who));
     case 'tenant-view': return J(await tenantView(env, b, who));
     case 'tenant-code': { need(isMgr(who), 'Only the manager.'); const t = await get(env, str(b.id, 40)); if (!t || t.t !== 't') fail('not_found', 'Tenant not found.'); const code = codeGen(); await env.DB.batch([put(env, t.id, { ...t, code }), bump(env, 'rt')]); return J({ ok: true, code }); }

@@ -7,7 +7,7 @@
 //  - a purchase of land, structures, machinery or stock-in-trade of lasting value is an asset (depreciated in a straight line), not an expense; an asset can be disposed of with a gain or loss
 //  - a transfer between two projects is one pair of entries (out and in) that cancel in the combined statements; it is not income and not an expense
 //  - the project operator right (bizm) sees and records only for the projects its member owns or manages; ownership moves are logged with who, when and why
-import { J, fail, hasRight, needMod, getDoc, putStmt, bump, rnd } from './lib.js';
+import { throttle, importRows, J, fail, hasRight, needMod, getDoc, putStmt, bump, rnd } from './lib.js';
 import { localDate } from './kiosk-logic.js';
 import { r2 } from './chcalc.js';
 import { YM, ymAdd, ymDiff, lineAmt, planCalc } from './bizplan.js';
@@ -41,10 +41,10 @@ export const CATS = [
   ...X('over', ['Electricity', 'Transport and delivery', 'Insurance', 'Land rent or lease', 'Phone and internet', 'Bank and M-Pesa charges', 'Taxes and levies', 'Administration', 'Security', 'Marketing', 'Loan interest']),
   ...X('house', ['Food and groceries', 'Household rent', 'Water, power and gas', 'Medical and health', 'Clothing', 'Household transport', 'Insurance and savings', 'Social and church', 'Other household']),
   ...X('edu', ['School fees', 'Books and stationery', 'Uniform', 'Boarding and school meals', 'Transport to school', 'Tuition and extra classes', 'College or university', 'Other education']),
-  ...X('over', ['Stock for resale', 'M-Pesa float and agency charges', 'Internet bandwidth and data', 'Paper, ink and toner', 'Computer and device repairs', 'Business permit and county licences', 'Cleaning and laundry', 'Kitchen and food supplies', 'Room supplies and linen', 'Rent of premises', 'Statutory deductions (NSSF, SHIF, housing levy)', 'Building repairs', 'Furniture and small equipment', 'Professional fees (legal, audit)', 'Fines and penalties', 'Subscriptions and software', 'Vehicle running costs', 'Salon and shop supplies']),
+  ...X('over', ['Stock for resale', 'M-Pesa float and agency charges', 'Internet bandwidth and data', 'Paper, ink and toner', 'Computer and device repairs', 'Business permit and county licences', 'Cleaning and laundry', 'Kitchen and food supplies', 'Room supplies and linen', 'Rent of premises', 'Statutory deductions (NSSF, SHIF, housing levy)', 'Building repairs', 'Furniture and small equipment', 'Professional fees (legal, audit)', 'Fines and penalties', 'Subscriptions and software', 'Vehicle running costs', 'Salon and shop supplies', 'Cash and float shortages']),
   ...X('house', ['Funeral and welfare', 'Holidays and leisure', 'Personal care', 'Loan and mortgage repayments', 'Pension and investments', 'Donations and tithe', 'Travel and accommodation', 'TV, streaming and subscriptions', 'Domestic help', 'Home repairs and furniture', 'Gifts and celebrations']),
   { id: 'ot_other', name: 'Other expenses', type: 'expense', group: 'other' },
-  ...I(['Sale of produce', 'Sale of eggs', 'Sale of milk', 'Sale of meat and animals', 'Sale of manure and by-products', 'Services and hire', 'Rent received', 'Interest received', 'Gifts and support received', 'Salary or wages received', 'M-Pesa and agency commissions', 'Airtime and bundles commission', 'Cyber, printing and photocopy services', 'Sale of goods (grocery and shop)', 'Room and accommodation', 'Food and drinks sales', 'Transport and hire income', 'Salon and personal services', 'Other income']),
+  ...I(['Sale of produce', 'Sale of eggs', 'Sale of milk', 'Sale of meat and animals', 'Sale of manure and by-products', 'Services and hire', 'Rent received', 'Interest received', 'Gifts and support received', 'Salary or wages received', 'M-Pesa and agency commissions', 'Airtime and bundles commission', 'Cyber, printing and photocopy services', 'Sale of goods (grocery and shop)', 'Room and accommodation', 'Food and drinks sales', 'Transport and hire income', 'Salon and personal services', 'Cash and float overages', 'Other income']),
 ];
 const catsOf = async (env) => { const c = (await getDoc(env, 'pj/cfg')) || {}; return [...CATS, ...(c.cats || [])]; };
 const KINDS = ['farming', 'poultry', 'livestock', 'rental', 'trading', 'construction', 'household', 'education', 'mpesa', 'cyber', 'grocery', 'hotel', 'transport', 'salon', 'other'];
@@ -176,6 +176,156 @@ async function entryAdd(env, b, w) {
   await env.DB.batch([...e.stm, bump(env, 'pj')]); return { ok: true, id: e.id, no: e.doc.no };
 }
 
+
+/* ---------- M-Pesa agency: float, cash drawer, commission, shifts ---------- */
+// The agency keeps two balances: the M-Pesa float (the agent line) and the cash drawer. Customer deposits add cash and use float; withdrawals do the reverse.
+// Commission is shown as an estimate from your own tariff on each transaction, and becomes income only when you record the commission actually received.
+// At the close of a shift the attendant types the float shown on the agent phone and the cash counted; any difference is kept and posted as an overage or shortage.
+const AGKINDS = { deposit: 'Customer deposit', withdraw: 'Customer withdrawal', airtime: 'Airtime and bundles sold', bill: 'Bill payment', topup: 'Float bought', floatback: 'Float returned', banked: 'Cash taken to the bank', frombank: 'Cash brought from the bank', comm: 'Commission received', adj: 'Count adjustment' };
+const agFx = (t) => { const a = t.amt; switch (t.kind) { case 'deposit': case 'airtime': case 'bill': return { c: a, f: -a }; case 'withdraw': return { c: -a, f: a }; case 'topup': return { c: t.via === 'cash' ? -a : 0, f: a }; case 'floatback': return { c: t.via === 'cash' ? a : 0, f: -a }; case 'banked': return { c: -a, f: 0 }; case 'frombank': return { c: a, f: 0 }; case 'comm': return { c: 0, f: a }; case 'adj': return { c: t.dc || 0, f: t.df || 0 }; default: return { c: 0, f: 0 }; } };
+const acGet = async (env, pid) => (await getDoc(env, 'pj/ac_' + pid)) || {};
+function commOf(tar, kind, amt) { const t = (tar || {})[kind]; if (Array.isArray(t)) { const row = t.find((x) => amt <= x[0]); return row ? r2(row[1]) : 0; } return t ? r2(amt * Number(t) / 100) : 0; }
+async function pjOf(env, w, id, kinds) { const sc = await scope(env, w), p = await get(env, str(id, 40)); if (!p || p.t !== 'pr') fail('not_found', 'Choose the project.'); need(canRecord(sc, p), 'You can only work on the projects you own or manage.'); if (kinds && !kinds.includes(p.kind)) bad('This is not the right kind of project for that.'); return { sc, p }; }
+const catLike = async (env, re) => (await catsOf(env)).find((c) => re.test(c.name)) || {};
+function agBal(ac, txs) { let c = r2(ac.openC || 0), f = r2(ac.openF || 0); for (const t of txs) if (t.status === 'ok') { const x = agFx(t); c += x.c; f += x.f; } return { c: r2(c), f: r2(f) }; }
+async function agState(env, b, w) {
+  const sc = await scope(env, w), p = await get(env, str(b.proj, 40)); if (!p || p.t !== 'pr' || !sc.ids.has(p.id)) fail('not_found', 'Choose the project.');
+  const ac = await acGet(env, p.id), asat = await today(env), txs = (await all(env, 'ag')).filter((t) => t.proj === p.id).sort((a, c) => c.at - a.at), shift = (await all(env, 'sf')).find((x) => x.proj === p.id && x.status === 'open') || null;
+  const dayTx = txs.filter((t) => t.day === asat), tot = {}; for (const t of dayTx) if (t.status === 'ok') { const k = tot[t.kind] = tot[t.kind] || { n: 0, amt: 0, comm: 0 }; k.n++; k.amt = r2(k.amt + t.amt); k.comm = r2(k.comm + (t.est || 0)); }
+  return { project: { id: p.id, name: p.name, kind: p.kind }, tariff: ac.tariff || {}, reqSms: ac.reqSms === true, open: { f: ac.openF || 0, c: ac.openC || 0 }, bal: agBal(ac, txs), shift, today: dayTx.slice(0, 200), totals: tot, shifts: (await all(env, 'sf')).filter((x) => x.proj === p.id).sort((a, c) => c.at - a.at).slice(0, 30), asat, hasTx: txs.length > 0, kinds: AGKINDS };
+}
+async function agSetup(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['mpesa']), ac = await acGet(env, p.id), d = b.data || {}, txs = (await all(env, 'ag')).filter((t) => t.proj === p.id);
+  const tiers = (a) => (Array.isArray(a) ? a : []).slice(0, 40).map((x) => [num(x[0], 0, 1e7, NaN), num(x[1], 0, 1e5, NaN)]).filter((x) => Number.isFinite(x[0]) && Number.isFinite(x[1])).sort((a, c) => a[0] - c[0]);
+  const tariff = { deposit: tiers(d.deposit), withdraw: tiers(d.withdraw), bill: num(d.bill, 0, 100, 0), airtime: num(d.airtime, 0, 100, 0) }, doc = { ...ac, t: 'ac', proj: p.id, tariff, reqSms: d.reqSms === true };
+  if (d.openF != null || d.openC != null) { if (txs.length && (num(d.openF, 0, 1e9, 0) !== (ac.openF || 0) || num(d.openC, 0, 1e9, 0) !== (ac.openC || 0))) bad('Opening balances can only be set before the first transaction.'); doc.openF = r2(num(d.openF, 0, 1e9, 0)); doc.openC = r2(num(d.openC, 0, 1e9, 0)); }
+  await env.DB.batch([ac.t ? put(env, 'ac_' + p.id, doc) : mk(env, 'ac_' + p.id, doc), bump(env, 'pj')]); return { ok: true };
+}
+async function agTx(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['mpesa']); if (p.status === 'closed') bad('This project is closed.'); const kind = String(b.kind || ''); if (!AGKINDS[kind] || kind === 'adj') bad('Choose the transaction type.');
+  const amt = money(b.amt), ac = await acGet(env, p.id), asat = await today(env), txs = (await all(env, 'ag')).filter((t) => t.proj === p.id), bal = agBal(ac, txs), via = ['cash', 'bank'].includes(b.via) ? b.via : 'cash';
+  const fx = agFx({ kind, amt, via }); if (bal.f + fx.f < -0.004) bad('The float is only KES ' + bal.f + '. Buy float first.'); if (bal.c + fx.c < -0.004) bad('The cash drawer holds only KES ' + bal.c + '.');
+  const ref = str(b.ref, 40).toUpperCase().replace(/\s+/g, ''), shift = (await all(env, 'sf')).find((x) => x.proj === p.id && x.status === 'open'), id = 'ag_' + rnd(6);
+  const doc = { t: 'ag', proj: p.id, kind, amt, via: ['topup', 'floatback'].includes(kind) ? via : '', ref, cust: str(b.cust, 60), phone: str(b.phone, 20), day: asat, at: Date.now(), by: nameOf(w), shift: shift ? shift.id : '', est: ['deposit', 'withdraw', 'bill', 'airtime'].includes(kind) ? commOf(ac.tariff, kind, amt) : 0, status: 'ok' }; let stm = [];
+  if (kind === 'comm') { const cat = await catLike(env, /M-Pesa and agency commissions/i), e = await entryStm(env, { proj: p, kind: 'income', date: asat, amt, cat: cat.id, catName: cat.name, via: 'mpesa', desc: 'Agency commission received', ref, by: nameOf(w) }); doc.entry = e.id; stm = e.stm; }
+  stm = [...stm, mk(env, id, doc), ...(ref ? [mk(env, 'agr_' + p.id + '_' + ref + '_' + kind, { t: 'mn' })] : []), bump(env, 'pj')];
+  try { await env.DB.batch(stm); } catch (e) { bad('That M-Pesa code is already recorded for this transaction type.'); } return { ok: true, id, est: doc.est, bal: agBal(ac, [...txs, { ...doc }]) };
+}
+async function agVoid(env, b, w) {
+  need(R(w).mgr, 'Only the owner (finance) reverses an agency transaction.'); const t = await get(env, str(b.id, 40)), why = str(b.reason, 160); if (!t || t.t !== 'ag') fail('not_found', 'Transaction not found.'); if (t.status === 'void') bad('Already reversed.'); if (why.length < 3) bad('Say why.');
+  const st = [put(env, t.id, { ...t, status: 'void', voidWhy: why, voidBy: nameOf(w), voidAt: Date.now() }), bump(env, 'pj')]; if (t.entry) { const e = await get(env, t.entry); if (e && e.status === 'ok') st.push(put(env, e.id, { ...e, status: 'void', voidWhy: why, voidBy: nameOf(w), voidAt: Date.now() }), ...(await revStm(env, e))); }
+  await env.DB.batch(st); return { ok: true };
+}
+async function agShift(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['mpesa']), ac = await acGet(env, p.id), txs = (await all(env, 'ag')).filter((t) => t.proj === p.id), bal = agBal(ac, txs), asat = await today(env), open = (await all(env, 'sf')).find((x) => x.proj === p.id && x.status === 'open');
+  if (b.what === 'open') { if (open) bad('A shift is already open.'); const id = 'sf_' + rnd(6); await env.DB.batch([mk(env, id, { t: 'sf', proj: p.id, day: asat, by: nameOf(w), user: w.id || '', status: 'open', at: Date.now(), openF: bal.f, openC: bal.c }), bump(env, 'pj')]); return { ok: true, id }; }
+  if (b.what !== 'close') bad('Choose open or close.'); if (!open) bad('There is no open shift.');
+  const cf = Number(b.float), cc = Number(b.cash); if (!(cf >= 0 && cc >= 0)) bad('Type the float shown on the agent phone and the cash you counted.');
+  const sm = smsParse(b.sms).filter((x) => x.bal != null).pop(); if (ac.reqSms && !sm) bad('Paste the last M-Pesa message from the agent phone. It shows the float balance.'); if (sm && Math.abs(sm.bal - cf) > 0.009) bad('The float you typed (' + cf + ') is not the balance in the message (' + sm.bal + ').');
+  const smsMark = sm ? [mk(env, 'sfs_' + p.id + '_' + sm.ref, { t: 'mn' })] : [];
+  const vf = r2(cf - bal.f), vc = r2(cc - bal.c), net = r2(vf + vc), note = str(b.note, 160); if ((Math.abs(vf) > 0.004 || Math.abs(vc) > 0.004) && note.length < 3) bad('The count differs (float ' + vf + ', cash ' + vc + '). Write the reason.');
+  let stm = []; if (Math.abs(net) > 0.004) { const over = net > 0, cat = await catLike(env, over ? /Cash and float overages/i : /Cash and float shortages/i), e = await entryStm(env, { proj: p, kind: over ? 'income' : 'expense', date: asat, amt: Math.abs(net), cat: cat.id, catName: cat.name, via: 'cash', desc: 'Shift ' + (over ? 'overage' : 'shortage') + ' (float ' + vf + ', cash ' + vc + ') ' + note, by: nameOf(w) }); stm = e.stm; }
+  const aid = 'ag_' + rnd(6); try { await env.DB.batch([...smsMark, ...stm, ...(Math.abs(vf) > 0.004 || Math.abs(vc) > 0.004 ? [mk(env, aid, { t: 'ag', proj: p.id, kind: 'adj', amt: Math.abs(vf) + Math.abs(vc), df: vf, dc: vc, day: asat, at: Date.now(), by: nameOf(w), shift: open.id, est: 0, status: 'ok', cust: 'Count adjustment', ref: '', phone: '' })] : []), put(env, open.id, { ...open, status: 'closed', closed: Date.now(), closeDay: asat, expF: bal.f, expC: bal.c, cntF: r2(cf), cntC: r2(cc), varF: vf, varC: vc, note, closedBy: nameOf(w), smsRef: sm ? sm.ref : '' }), bump(env, 'pj')]); } catch (e) { bad('That M-Pesa message was already used to close another shift. Use the latest one.'); }
+  return { ok: true, varF: vf, varC: vc };
+}
+
+/* M-Pesa SMS and statement reading. The messages differ between agents and change over time, so the reader is tolerant and always shows what it found
+   for the attendant to confirm; it never records anything by itself. */
+const kes = (t) => { const m = /(?:ksh|kes)\.?\s*([\d,]+(?:\.\d+)?)/i.exec(t || ''); return m ? Number(m[1].replace(/,/g, '')) : null; };
+function guessKind(t) {
+  t = String(t || '').toLowerCase();
+  if (/airtime|bundle/.test(t)) return 'airtime'; if (/withdraw|give\s+ksh|give\s+cash|cash\s+out/.test(t)) return 'withdraw'; if (/deposit|cash\s+in/.test(t)) return 'deposit';
+  if (/pay\s*bill|paybill|bill\s+payment|paid\s+to|till/.test(t)) return 'bill'; if (/float\s+(purchase|top|buy|bought)|bought\s+float|top\s*up/.test(t)) return 'topup'; if (/commission/.test(t)) return 'comm'; return '';
+}
+function smsParse(text) {
+  const raw = String(text || '').slice(0, 60000), parts = raw.split(/(?=\b[A-Z0-9]{10}\s+(?:Confirmed|confirmed))/).map((x) => x.trim()).filter(Boolean), out = [];
+  for (const p of parts) {
+    const rm = /\b([A-Z0-9]{10})\s+confirmed/i.exec(p); if (!rm) continue; const body = p.replace(/\s+/g, ' '), bm = /(?:balance|bal)\s*(?:is|:)?\s*(?:ksh|kes)\.?\s*([\d,]+(?:\.\d+)?)/i.exec(body), phone = /\b(0[17]\d{8}|254[17]\d{8})\b/.exec(body), nm = /\b(?:to|from)\s+([A-Z][A-Z .'-]{2,40}?)(?=\s+(?:0\d{9}|254\d{9}|on\s|at\s|new\s|\.|$))/.exec(body), when = /\bon\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s+at\s+(\d{1,2}:\d{2}\s*[AP]M)/i.exec(body);
+    out.push({ ref: rm[1].toUpperCase(), amt: kes(body.replace(/(?:balance|bal)[^.]*$/i, '')), bal: bm ? Number(bm[1].replace(/,/g, '')) : null, kind: guessKind(body), phone: phone ? phone[1] : '', cust: nm ? nm[1].trim() : '', when: when ? when[1] + ' ' + when[2] : '', text: body.slice(0, 300) });
+  }
+  return out;
+}
+async function agParse(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['mpesa']), items = smsParse(b.text); if (!items.length) bad('No M-Pesa messages were found. Paste the SMS text as it is on the phone.');
+  const have = new Set((await all(env, 'ag')).filter((t) => t.proj === p.id && t.status === 'ok' && t.ref).map((t) => t.ref)); return { items: items.map((x) => ({ ...x, dup: have.has(x.ref) })), last: items.map((x) => x.bal).filter((x) => x != null).pop() ?? null };
+}
+async function agStmt(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['mpesa']), rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, 2000); if (!rows.length) bad('The statement has no rows.');
+  const mine = (await all(env, 'ag')).filter((t) => t.proj === p.id && t.status === 'ok' && t.ref), byRef = new Map(mine.map((t) => [t.ref, t])), seen = new Set(), missing = [], diff = []; let matched = 0, endBal = null;
+  for (const r of rows) {
+    const ref = str(r.ref, 20).toUpperCase().replace(/\s+/g, ''); if (!/^[A-Z0-9]{8,12}$/.test(ref)) continue; seen.add(ref); const inn = Number(String(r.in || '').replace(/,/g, '')) || 0, out = Number(String(r.out || '').replace(/,/g, '')) || 0, amt = inn || out; if (r.bal != null && r.bal !== '') endBal = Number(String(r.bal).replace(/,/g, '')) || endBal;
+    const t = byRef.get(ref); if (t) { matched++; if (Math.abs(t.amt - amt) > 0.004 && amt) diff.push({ ref, recorded: t.amt, statement: amt }); } else if (amt) missing.push({ ref, amt, dir: inn ? 'in' : 'out', kind: guessKind(r.details), cust: str(r.details, 80), when: str(r.time, 30) });
+  }
+  const extra = mine.filter((t) => !seen.has(t.ref) && t.kind !== 'comm').map((t) => ({ ref: t.ref, kind: t.kind, amt: t.amt, day: t.day })).slice(0, 200);
+  return { matched, missing, diff, extra, endBal };
+}
+/* ---------- cyber cafe: stations, timed sessions, printing and prepaid vouchers ---------- */
+function cyCharge(cy, ms) {
+  let min = Math.max(1, Math.ceil(ms / 60000)); const rd = Math.max(1, cy.round || 1); min = Math.ceil(min / rd) * rd;
+  let amt = cy.perMin > 0 ? cy.perMin * min : (cy.perHour || 0) * min / 60; if (cy.perHour > 0 && cy.perMin > 0) amt = Math.min(amt, cy.perHour * Math.ceil(min / 60)); return { min, amt: r2(Math.max(amt, cy.minCharge || 0)) };
+}
+async function cySetup(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['cyber']), ac = await acGet(env, p.id), d = b.data || {};
+  const old = new Map((((ac.cy || {}).stations) || []).map((x) => [x.id, x])), stations = (Array.isArray(d.stations) ? d.stations : []).slice(0, 60).map((x, i) => { const id = str(x.id, 20) || 'st' + (i + 1) + rnd(2), o = old.get(id); return { id, name: str(x.name, 30), ...(o && o.th ? { th: o.th } : {}) }; }).filter((x) => x.name);
+  const items = (Array.isArray(d.items) ? d.items : []).slice(0, 40).map((x) => ({ name: str(x.name, 40), price: r2(num(x.price, 0, 1e6, 0)) })).filter((x) => x.name && x.price > 0);
+  const cy = { perMin: r2(num(d.perMin, 0, 1e5, 0)), perHour: r2(num(d.perHour, 0, 1e6, 0)), minCharge: r2(num(d.minCharge, 0, 1e6, 0)), round: Math.round(num(d.round, 1, 60, 1)), stations, items }; if (!(cy.perMin > 0 || cy.perHour > 0)) bad('Set the price per minute or per hour.'); if (!stations.length) bad('Add at least one computer or station.');
+  const doc = { ...ac, t: 'ac', proj: p.id, cy }; await env.DB.batch([ac.t ? put(env, 'ac_' + p.id, doc) : mk(env, 'ac_' + p.id, doc), bump(env, 'pj')]); return { ok: true };
+}
+async function cyState(env, b, w) {
+  const sc = await scope(env, w), p = await get(env, str(b.proj, 40)); if (!p || p.t !== 'pr' || !sc.ids.has(p.id)) fail('not_found', 'Choose the project.');
+  const ac = await acGet(env, p.id), cy = ac.cy || null, asat = await today(env), now = Date.now(), ss = (await all(env, 'cn')).filter((x) => x.proj === p.id), sales = (await all(env, 'cx')).filter((x) => x.proj === p.id && x.day === asat), vs = (await all(env, 'cv')).filter((x) => x.proj === p.id && x.bal > 0.004);
+  const seen = new Map((await all(env, 'cs')).filter((x) => x.proj === p.id).map((x) => [x.station, x.seen])), stations = cy ? cy.stations.map((st0) => { const { th, ...st } = st0, o = ss.find((x) => x.station === st.id && x.status === 'open'); return { ...st, linked: !!th, online: !!(seen.get(st.id) && now - seen.get(st.id) < 45000), open: o ? { id: o.id, cust: o.cust, start: o.start, now: cyCharge(cy, now - o.start) } : null }; }) : [];
+  const done = ss.filter((x) => x.status === 'closed' && x.day === asat).sort((a, c) => c.end - a.end);
+  if (cy) cy.stations = cy.stations.map(({ th, ...x }) => x);
+  return { project: { id: p.id, name: p.name }, cy, stations, now, today: done, sales, vouchers: vs, totals: { sessions: done.length, minutes: done.reduce((a, x) => a + x.min, 0), sessionIncome: r2(done.reduce((a, x) => a + (x.via === 'voucher' ? 0 : x.amt), 0)), salesIncome: r2(sales.reduce((a, x) => a + (x.via === 'voucher' ? 0 : x.amt), 0)), onVouchers: r2(done.filter((x) => x.via === 'voucher').reduce((a, x) => a + x.amt, 0) + sales.filter((x) => x.via === 'voucher').reduce((a, x) => a + x.amt, 0)) }, asat };
+}
+const sha = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((x) => x.toString(16).padStart(2, '0')).join('');
+async function cyToken(env, b, w) { // the owner makes (or replaces) the key for one computer; it is shown once and only its hash is kept
+  need(R(w).mgr, 'Only the owner links a computer.'); const { p } = await pjOf(env, w, b.proj, ['cyber']), ac = await acGet(env, p.id), st = ((ac.cy || {}).stations || []).find((x) => x.id === str(b.station, 20)); if (!st) bad('Choose the computer.');
+  const sec = [...crypto.getRandomValues(new Uint8Array(18))].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, 28), tk = [env.T, p.id, st.id, sec].join('.');
+  const cy = { ...ac.cy, stations: ac.cy.stations.map((x) => (x.id === st.id ? { ...x, th: '' } : x)) }; cy.stations.find((x) => x.id === st.id).th = await sha(sec);
+  await env.DB.batch([put(env, 'ac_' + p.id, { ...ac, cy }), bump(env, 'pj')]); return { ok: true, token: tk, station: st.name };
+}
+async function cyStation(env, b) { // called by the computer itself, with its own key; it can only read whether it should be locked
+  const tk = String(b.tk || '').split('.'); if (tk.length !== 4 || tk[0] !== env.T) fail('unauthenticated', 'This computer is not linked.');
+  const [, pid, sid, sec] = tk, key = 'cys|' + pid + '|' + sid; await throttle(env, key, false);
+  const p = await get(env, pid), ac = p && p.t === 'pr' ? await acGet(env, pid) : null, st = ac && ac.cy ? ac.cy.stations.find((x) => x.id === sid) : null;
+  if (!st || !st.th || (await sha(sec)) !== st.th) { await throttle(env, key, true); fail('unauthenticated', 'This computer is not linked. Ask the owner for a new key.'); }
+  const now = Date.now(), o = (await all(env, 'cn')).find((x) => x.proj === pid && x.station === sid && x.status === 'open'), sd = await getDoc(env, 'pj/cs_' + pid + '_' + sid);
+  if (!sd || now - (sd.seen || 0) > 20000) await env.DB.batch([putStmt(env, 'pj', 'cs_' + pid + '_' + sid, { t: 'cs', proj: pid, station: sid, seen: now })]);
+  const cfg = (await getDoc(env, 'pj/cfg')) || {};
+  return { name: st.name, shop: p.name, org: cfg.name || '', locked: !o, now, start: o ? o.start : 0, cust: o ? o.cust : '', charge: o ? cyCharge(ac.cy, now - o.start) : null };
+}
+async function cyStart(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['cyber']); if (p.status === 'closed') bad('This project is closed.'); const ac = await acGet(env, p.id), st = ((ac.cy || {}).stations || []).find((x) => x.id === str(b.station, 20)); if (!st) bad('Choose the computer.');
+  if ((await all(env, 'cn')).some((x) => x.proj === p.id && x.station === st.id && x.status === 'open')) bad(st.name + ' is already in use.');
+  const id = 'cn_' + rnd(6); await env.DB.batch([mk(env, id, { t: 'cn', proj: p.id, station: st.id, stationName: st.name, cust: str(b.cust, 60), start: Date.now(), status: 'open', day: await today(env), by: nameOf(w) }), bump(env, 'pj')]); return { ok: true, id };
+}
+async function cyPay(env, p, via, amt, ref, code, desc, w, asat) { // returns { stm, entry, voucher } for one paid sale
+  if (via === 'voucher') { const v = (await all(env, 'cv')).find((x) => x.proj === p.id && x.code === str(code, 12).toUpperCase()); if (!v) bad('That voucher code was not found.'); if (v.bal < amt - 0.004) bad('The voucher holds only KES ' + v.bal + '.'); return { stm: [put(env, v.id, { ...v, bal: r2(v.bal - amt) })], voucher: v.id }; }
+  if (!['cash', 'mpesa'].includes(via)) bad('Choose cash, M-Pesa or a voucher.'); const cat = await catLike(env, /Cyber, printing and photocopy services/i), e = await entryStm(env, { proj: p, kind: 'income', date: asat, amt, cat: cat.id, catName: cat.name, via, desc, ref, by: nameOf(w) }); return { stm: e.stm, entry: e.id };
+}
+async function cyStop(env, b, w) {
+  const o = await get(env, str(b.id, 40)); if (!o || o.t !== 'cn' || o.status !== 'open') bad('That session is not open.'); const { p } = await pjOf(env, w, o.proj, ['cyber']), ac = await acGet(env, p.id), cy = ac.cy, end = Date.now(), c = cyCharge(cy, end - o.start), asat = await today(env);
+  const pay = await cyPay(env, p, String(b.via || 'cash'), c.amt, str(b.ref, 40), b.code, o.stationName + ' · ' + c.min + ' min' + (o.cust ? ' · ' + o.cust : ''), w, asat);
+  await env.DB.batch([...pay.stm, put(env, o.id, { ...o, status: 'closed', end, min: c.min, amt: c.amt, via: String(b.via || 'cash'), entry: pay.entry || '', voucher: pay.voucher || '', day: asat }), bump(env, 'pj')]); return { ok: true, min: c.min, amt: c.amt };
+}
+async function cySale(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['cyber']); if (p.status === 'closed') bad('This project is closed.'); const ac = await acGet(env, p.id), it = ((ac.cy || {}).items || []).find((x) => x.name === str(b.item, 40)), qty = Math.round(num(b.qty, 1, 100000, 1)), asat = await today(env);
+  const price = it ? it.price : money(b.price), name = it ? it.name : str(b.item, 40) || 'Other', amt = r2(price * qty), via = String(b.via || 'cash');
+  const pay = await cyPay(env, p, via, amt, str(b.ref, 40), b.code, name + ' x ' + qty, w, asat); await env.DB.batch([...pay.stm, mk(env, 'cx_' + rnd(6), { t: 'cx', proj: p.id, day: asat, item: name, qty, amt, via, entry: pay.entry || '', voucher: pay.voucher || '', at: Date.now(), by: nameOf(w), status: 'ok' }), bump(env, 'pj')]); return { ok: true, amt };
+}
+async function cyVoucher(env, b, w) {
+  const { p } = await pjOf(env, w, b.proj, ['cyber']), amt = money(b.amt), via = String(b.via || 'cash'), asat = await today(env); if (!['cash', 'mpesa'].includes(via)) bad('Pay for a voucher with cash or M-Pesa.');
+  const cat = await catLike(env, /Cyber, printing and photocopy services/i), e = await entryStm(env, { proj: p, kind: 'income', date: asat, amt, cat: cat.id, catName: cat.name, via, desc: 'Prepaid voucher sold', ref: str(b.ref, 40), by: nameOf(w) }), code = String(rnd(6)).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6) || 'V' + Date.now() % 99999;
+  await env.DB.batch([...e.stm, mk(env, 'cv_' + rnd(6), { t: 'cv', proj: p.id, code, cust: str(b.cust, 60), sold: amt, bal: amt, day: asat, entry: e.id, at: Date.now() }), bump(env, 'pj')]); return { ok: true, code };
+}
+async function cyVoid(env, b, w) {
+  need(R(w).mgr, 'Only the owner (finance) reverses a cafe sale.'); const t = await get(env, str(b.id, 40)), why = str(b.reason, 160); if (!t || !['cn', 'cx'].includes(t.t) || t.status === 'void' || t.status === 'open') bad('Choose a finished session or sale.'); if (why.length < 3) bad('Say why.');
+  const st = [put(env, t.id, { ...t, status: 'void', voidWhy: why, voidBy: nameOf(w), voidAt: Date.now() }), bump(env, 'pj')]; if (t.entry) { const e = await get(env, t.entry); if (e && e.status === 'ok') st.push(put(env, e.id, { ...e, status: 'void', voidWhy: why, voidBy: nameOf(w), voidAt: Date.now() }), ...(await revStm(env, e))); }
+  if (t.voucher) { const v = await get(env, t.voucher); if (v) st.push(put(env, v.id, { ...v, bal: r2(v.bal + t.amt) })); } await env.DB.batch(st); return { ok: true };
+}
+
 /* ---------- owners, directors and beneficiaries ---------- */
 // People with a stake who do not clock in: owners, directors, shareholders, partners, investors, landlords and beneficiaries. Each has a share, may be tied
 // to one project, to all projects or to the rental property, and every shilling of their private income put into the business (capital or loan) or
@@ -184,6 +334,7 @@ const SHR = ['owner', 'director', 'shareholder', 'partner', 'investor', 'landlor
 async function shSave(env, b, w) {
   need(R(w).mgr || hasRight(w, 'rental'), 'Only the owner or the property manager keeps this register.'); const d = b.data || {}, name = str(d.name, 80); if (name.length < 2) bad('Type the full name.');
   const old = b.id ? await get(env, str(b.id, 40)) : null; if (b.id && (!old || old.t !== 'sh')) fail('not_found', 'Person not found.');
+  if ((d.share !== '' && d.share != null && !(Number(d.share) >= 0 && Number(d.share) <= 100)) || (d.fee !== '' && d.fee != null && !(Number(d.fee) >= 0 && Number(d.fee) <= 100))) bad('The share and the fee must be between 0 and 100 percent.');
   const role = SHR.includes(d.role) ? d.role : 'owner', share = num(d.share, 0, 100, 0), fee = num(d.fee, 0, 100, 0); let scope = str(d.scope, 40);
   if (scope && scope !== 'rental') { const p = await get(env, scope); if (!p || p.t !== 'pr') bad('Choose a project, the rental property, or leave it for all projects.'); }
   const id = old ? old.id : 'sh_' + rnd(5), active = d.active !== false, others = (await all(env, 'sh')).filter((x) => x.id !== id && x.active !== false && (x.scope || '') === scope).reduce((a, x) => a + (x.share || 0), 0);
@@ -309,6 +460,9 @@ async function report(env, b, w) {
   if (['bz_plan', 'bz_budget', 'bz_profit'].includes(String(b.id || ''))) return planReport(env, b, w, String(b.id));
   const id = String(b.id || ''), D = await data(env, w, b), { tx, assets, cats, from, to, prs } = D, by = ['day', 'month', 'year'].includes(b.by) ? b.by : 'month', inP = (t) => t.date >= from && t.date <= to, S = (rows, cols) => ({ cols, rows, title: D.title, from, to });
   const mbs = await all(env, 'mb'), nm = Object.fromEntries(mbs.map((m) => [m.id, m.name]));
+  if (id === 'bz_agency') { const ps = new Set(prs.map((x) => x.id)), ag = (await all(env, 'ag')).filter((t) => ps.has(t.proj) && t.status === 'ok' && t.day >= from && t.day <= to && t.kind !== 'adj'), days = [...new Set(ag.map((t) => t.day))].sort(); const S = (d, k, f) => r2(ag.filter((t) => t.day === d && t.kind === k).reduce((a, t) => a + (f ? t[f] : t.amt), 0)); const rows = days.map((d) => [d, S(d, 'deposit'), S(d, 'withdraw'), S(d, 'airtime'), S(d, 'bill'), r2(ag.filter((t) => t.day === d).reduce((a, t) => a + (t.est || 0), 0)), S(d, 'comm')]); return { cols: ['Day', '#Deposits', '#Withdrawals', '#Airtime', '#Bills', '#Commission earned (estimate)', '#Commission received'], rows, total: ['Total', ...[1, 2, 3, 4, 5, 6].map((i) => r2(rows.reduce((a, r) => a + r[i], 0)))] }; }
+  if (id === 'bz_shifts') { const ps = new Set(prs.map((x) => x.id)), sf = (await all(env, 'sf')).filter((x) => ps.has(x.proj) && x.day >= from && x.day <= to).sort((a, c) => c.at - a.at); return { cols: ['Day', 'Attendant', 'Status', '#Float expected', '#Float counted', '#Cash expected', '#Cash counted', '#Float variance', '#Cash variance', 'Reason'], rows: sf.map((x) => [x.day, x.by, x.status, x.expF ?? '', x.cntF ?? '', x.expC ?? '', x.cntC ?? '', x.varF ?? '', x.varC ?? '', x.note || '']) }; }
+  if (id === 'bz_cyber') { const ps = new Set(prs.map((x) => x.id)), cn = (await all(env, 'cn')).filter((x) => ps.has(x.proj) && x.status === 'closed' && x.day >= from && x.day <= to), cx = (await all(env, 'cx')).filter((x) => ps.has(x.proj) && x.status === 'ok' && x.day >= from && x.day <= to), days = [...new Set([...cn.map((x) => x.day), ...cx.map((x) => x.day)])].sort(); const rows = days.map((d) => { const a = cn.filter((x) => x.day === d), c = cx.filter((x) => x.day === d); return [d, a.length, a.reduce((s, x) => s + x.min, 0), r2(a.reduce((s, x) => s + x.amt, 0)), r2(c.reduce((s, x) => s + x.amt, 0))]; }); return { cols: ['Day', '#Sessions', '#Minutes', '#Session charges', '#Printing and other sales'], rows, total: ['Total', ...[1, 2, 3, 4].map((i) => r2(rows.reduce((a, r) => a + r[i], 0)))] }; }
   if (id === 'bz_stake') { const rs = await stakeCalc(env, D.from, D.to); return { cols: ['Name', 'Role', 'Scope', '#Share %', '#Capital put in', '#Loans in', '#Loans repaid', '#Drawn / paid out', '#Profit base', '#Share of profit', '#Share less drawn'], rows: rs.map((x) => [x.name, x.role, x.scopeName, x.share, x.capin, x.loanin, x.loanout, x.draw, x.base, x.pshare, x.net]) }; }
   if (id === 'bz_pl') { const x = pl(D); return S(x.rows, ['Item', '#Amount (KES)']); }
   if (id === 'bz_bs') { const x = bs(D); return { ...S(x.rows, ['Item', '#Amount (KES)']), note: x.balanced ? 'As at ' + to + '. The balance sheet balances.' : 'As at ' + to + '. Does not balance, please check entries.' }; }
@@ -514,7 +668,7 @@ async function sheetList(env, b, w) {
 
 /* ---------- the route ---------- */
 export async function bizRoute(req, env, path, b, who) {
-  needMod(env, 'biz'); const act = path.replace(/^\/api\/biz\//, '');
+  needMod(env, 'biz'); const act = path.replace(/^\/api\/biz\//, ''); if (act === 'cy-station') return J(await cyStation(env, b));
   if (!who || who.lvl < 1) fail('unauthenticated', 'Sign in first.'); const r = R(who); need(r.mgr || r.op || r.view || (act.startsWith('sh-') && hasRight(who, 'rental')), 'You have no rights in Projects and household.');
   switch (act) {
     case 'cfg': { const cats = await catsOf(env), cfg = (await getDoc(env, 'pj/cfg')) || {}; return J({ cats, groups: G, phases: PHASE, me: { ...r, id: who.id || '' }, org: cfg.name || '', asat: await today(env) }); }
@@ -523,6 +677,24 @@ export async function bizRoute(req, env, path, b, who) {
     case 'projects': return J(await projectsView(env, who));
     case 'project-save': return J(await projSave(env, b, who));
     case 'owner-move': return J(await transferOwner(env, b, who));
+    case 'ag-state': return J(await agState(env, b, who));
+    case 'ag-setup': return J(await agSetup(env, b, who));
+    case 'ag-tx': return J(await agTx(env, b, who));
+    case 'ag-void': return J(await agVoid(env, b, who));
+    case 'ag-parse': return J(await agParse(env, b, who));
+    case 'ag-stmt': return J(await agStmt(env, b, who));
+    case 'ag-shift': return J(await agShift(env, b, who));
+    case 'cy-token': return J(await cyToken(env, b, who));
+    case 'cy-state': return J(await cyState(env, b, who));
+    case 'cy-setup': return J(await cySetup(env, b, who));
+    case 'cy-start': return J(await cyStart(env, b, who));
+    case 'cy-stop': return J(await cyStop(env, b, who));
+    case 'cy-sale': return J(await cySale(env, b, who));
+    case 'cy-voucher': return J(await cyVoucher(env, b, who));
+    case 'cy-void': return J(await cyVoid(env, b, who));
+    case 'worker-import': return J(await importRows(b.rows, (r) => workerSave(env, { data: r }, who)));
+    case 'sh-import': return J(await importRows(b.rows, (r) => shSave(env, { data: r }, who)));
+    case 'member-import': return J(await importRows(b.rows, (r) => memberSave(env, { data: r }, who)));
     case 'sh-list': return J({ people: await stakeCalc(env, '2000-01-01', await today(env)), roles: SHR });
     case 'sh-save': return J(await shSave(env, b, who));
     case 'sh-statement': return J(await shStatement(env, b));

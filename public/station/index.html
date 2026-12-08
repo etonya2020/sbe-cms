@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Computer station</title>
+<style>:root{--b:#0b2a5b;--y:#c79a00}html,body{margin:0;height:100%;background:var(--b);color:#fff;font-family:system-ui,Segoe UI,Arial,sans-serif;text-align:center}
+main{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;box-sizing:border-box}
+h1{margin:0;font-size:2.2rem;color:var(--y)}.big{font-size:4.5rem;font-weight:700;letter-spacing:2px}.msg{font-size:1.3rem}
+.on{background:#fff;color:#000}.on h1{color:var(--b)}small{opacity:.8}footer{font-size:.75rem;opacity:.8;margin-top:24px}</style></head><body><main id="m"><h1>Starting…</h1></main>
+<script>
+(function(){var tk=(location.hash||'').slice(1),m=document.getElementById('m'),off=0;try{if(tk)localStorage.setItem('stk',tk);else tk=localStorage.getItem('stk')||''}catch(e){}
+function foot(){return '<footer>Developed by: ettylinks.dev@gmail.com | Contact: +254786317916 / +254726960303</footer>'}
+function pad(n){return String(n).padStart(2,'0')}
+function show(d){var s=Math.max(0,Math.floor((Date.now()+off-d.start)/1000));
+ if(d.locked){document.body.className='';m.innerHTML='<h1>'+esc(d.name)+'</h1><div class="msg">This computer is locked.</div><div class="msg">Please see the attendant to start your time.</div><small>'+esc(d.shop||'')+'</small>'+foot();return}
+ document.body.className='on';m.innerHTML='<h1>'+esc(d.name)+'</h1><div class="big">'+pad(Math.floor(s/3600))+':'+pad(Math.floor(s/60)%60)+':'+pad(s%60)+'</div>'+(d.charge?'<div class="msg">So far: KES '+d.charge.amt.toFixed(2)+'</div>':'')+(d.cust?'<small>'+esc(d.cust)+'</small>':'')+foot()}
+function esc(t){return String(t||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+var last=null;function poll(){if(!tk){m.innerHTML='<h1>Not linked</h1><div class="msg">Open this page with the link the owner gave you.</div>'+foot();return}
+ fetch('/api/biz/cy-station',{method:'POST',headers:{'content-type':'application/json','x-tenant':tk.split('.')[0]},body:JSON.stringify({tk:tk})}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})}).then(function(x){
+  if(!x.ok){var e=x.j&&x.j.error;m.innerHTML='<h1>Not linked</h1><div class="msg">'+esc(e&&e.message||'This computer is not linked.')+'</div>'+foot();last=null;return}
+  off=x.j.now-Date.now();last=x.j;show(x.j)}).catch(function(){if(last){m.innerHTML='<h1>'+esc(last.name)+'</h1><div class="msg">Connection lost. Please see the attendant.</div>'+foot()}else m.innerHTML='<h1>Offline</h1><div class="msg">Waiting for the connection…</div>'+foot()})}
+poll();setInterval(poll,5000);setInterval(function(){if(last&&!last.locked)show(last)},1000)})();
+</script></body></html>

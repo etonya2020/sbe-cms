@@ -70,7 +70,7 @@ function rtTenants(){
   var d=rtGet('tenants','tenants');if(!d)return rtLoad();if(d.error)return rtErr(d);
   var q=(ui.q||'').toLowerCase(),list=d.tenants.filter(function(t){return !q||(t.name+' '+t.phone+' '+t.no+' '+t.units.join(' ')).toLowerCase().indexOf(q)>=0});
   var rows=list.map(function(t){return '<tr><td>'+esc(t.no)+'</td><td><b>'+esc(t.name)+'</b><small>'+esc(t.phone)+'</small></td><td>'+esc(t.units.join(', '))+'</td><td>'+esc(rtStat(t.status))+'</td><td class="num">'+rtM(t.balance)+'</td><td>'+mkBtn('rtTenant','Open',t.id)+mkBtn('rtReceive','Receive',t.id)+'</td></tr>'}).join('');
-  return mkCard('Tenants','<div class="actions"><button class="btn primary" data-act="rtWalkin">Register a walk-in tenant</button></div>'+(d.tenants.length?tbl(['No','Tenant','Unit','Status','#Balance (+ owes)',''],[rows]):'<p class="sub">No tenants yet.</p>'));
+  return mkCard('Tenants','<div class="actions"><button class="btn primary" data-act="rtWalkin">Register a walk-in tenant</button><button class="btn" data-act="impOpen" data-k="tenants">Import tenants from a file</button></div>'+(d.tenants.length?tbl(['No','Tenant','Unit','Status','#Balance (+ owes)',''],[rows]):'<p class="sub">No tenants yet.</p>'));
 }
 async function rtTenant(id){
   var j=await rtPost('tenant-view',{id:id}),t=j.tenant;

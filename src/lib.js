@@ -14,6 +14,11 @@ export const J = (o, status = 200, headers = {}) =>
 export const STATUS = { unauthenticated: 401, permission_denied: 403, invalid_argument: 400, not_found: 404, clock_skew: 409, resource_exhausted: 429, module_off: 403, failed_precondition: 412, unavailable: 503 };
 export class Err extends Error { constructor(code, message) { super(message || code); this.code = code } }
 export const fail = (code, message) => { throw new Err(code, message) };
+// Imports from a file are done row by row so one bad row never blocks the rest; the reply lists what was added and what was refused, and why.
+export async function importRows(rows, one) {
+  if (!Array.isArray(rows) || !rows.length) fail('invalid_argument', 'The file has no rows.'); if (rows.length > 300) fail('invalid_argument', 'Import up to 300 rows at a time.');
+  const out = { added: 0, errors: [] }; for (let i = 0; i < rows.length; i++) { try { await one(rows[i] && typeof rows[i] === 'object' ? rows[i] : {}); out.added++; } catch (e) { out.errors.push({ row: i + 1, msg: (e && e.message) || 'Invalid row' }); } } return out;
+}
 export const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 export const rnd = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
 export const same = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0 };
