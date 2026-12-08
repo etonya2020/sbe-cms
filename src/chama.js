@@ -56,7 +56,7 @@ const locksOf = (c, mem) => r2(c.loans.filter((l) => (l.status === 'approved' ||
 const owedOf = (c, mem, asat, cfg) => r2(c.loans.filter((l) => l.mem === mem && isOpen(l)).reduce((a, l) => a + ((loanStand(c, l, asat, cfg) || {}).prinLeft || 0), 0));
 const dueDate = (d, cfg) => d.due || d.month + '-' + String(cfg.dueDay).padStart(2, '0');
 function finOf(c, m, asat, cfg) {
-  const save = bal(c, m.id, 'main'), special = r2(c.sv.filter((s) => s.mem === m.id && s.acct !== 'main').reduce((a, s) => a + s.amt, 0));
+  const save = bal(c, m.id, 'main'), wallet = bal(c, m.id, 'wallet'), special = r2(c.sv.filter((s) => s.mem === m.id && s.acct !== 'main' && s.acct !== 'wallet').reduce((a, s) => a + s.amt, 0));
   const dues = c.due.filter((d) => d.mem === m.id && d.amt - d.paid > 0.004), contribOwed = r2(dues.reduce((a, d) => a + d.amt - d.paid, 0));
   const lateDues = dues.filter((d) => daysBetween(dueDate(d, cfg), asat) > cfg.grace), contribLate = r2(lateDues.reduce((a, d) => a + d.amt - d.paid, 0));
   const chOwed = r2(c.ch.filter((q) => q.mem === m.id).reduce((a, q) => a + Math.max(0, q.amt - q.paid), 0));
@@ -64,7 +64,7 @@ function finOf(c, m, asat, cfg) {
   const ls = c.loans.filter((l) => l.mem === m.id && isOpen(l)).map((l) => ({ l, s: loanStand(c, l, asat, cfg) }));
   const loanBal = r2(ls.reduce((a, x) => a + x.s.balance, 0)), prin = r2(ls.reduce((a, x) => a + x.s.prinLeft, 0)), loanDue = r2(ls.reduce((a, x) => a + x.s.dueNow, 0));
   const locks = locksOf(c, m.id), free = r2(Math.max(0, save - prin - locks - cfg.minKeep));
-  return { save, special, contribOwed, contribLate, lateMonths: lateDues.length, chOwed, regOwed, loanBal, loanPrin: prin, loanDue, locks, free, months: dues.length };
+  return { save, wallet, special, contribOwed, contribLate, lateMonths: lateDues.length, chOwed, regOwed, loanBal, loanPrin: prin, loanDue, locks, free, months: dues.length };
 }
 
 /* ---------- members ---------- */
@@ -114,6 +114,8 @@ function waterfall(c, cfg, m, amt, target, asat, day, pid) {
   } else if (target0.startsWith('loan:')) {
     const l = loans.find((x) => x.id === target0.slice(5)); if (!l) bad('That loan is not open for repayment.');
     const s = loanStand(c, l, asat, cfg), t = take(s.balance); if (t > 0) lrAdd(l, t);
+  } else if (target0 === 'wallet') {
+    const t = take(left); al.push({ k: 'wallet', amt: t, sv: svAdd('wallet', t, 'deposit'), label: 'Wallet' });
   } else if (target0.startsWith('sa:')) {
     const a = c.sa.find((x) => x.id === target0.slice(3) && x.mem === m.id && x.status === 'open'); if (!a) bad('That special savings account is not open.');
     const t = take(left); al.push({ k: 'special', id: a.id, amt: t, sv: svAdd(a.id, t, 'deposit'), label: a.name });
@@ -129,7 +131,7 @@ async function receive(env, c, cfg, o, w) {
   if (via !== 'cash' && ref.length < 6) bad('Type the ' + (via === 'mpesa' ? 'M-Pesa code' : 'reference') + ' (at least 6 characters).');
   const pid = 'p_' + rnd(6), { al, puts, inserts } = waterfall(c, cfg, m, amt, o.target, asat, day, pid);
   const n = c.pay.filter((p) => p.mem === m.id).length + 1, no = 'CM' + rnd(4).toUpperCase();
-  const pay = { t: 'p', mem: m.id, memNo: m.no, memName: m.name, day, at: Date.now(), amt, via, ref, no, alloc: al, status: 'ok', by: w.id || '', byName: o.byName || nameOf(w), src: o.src || 'officer', note: str(o.note, 120) };
+  const pay = { t: 'p', mem: m.id, memNo: m.no, memName: m.name, day, at: Date.now(), amt, via, ref, no, alloc: al, status: 'ok', by: w.id || '', byName: o.byName || nameOf(w), src: o.src || 'officer', note: str(o.note, 120), till: o.till || '' };
   const stm = [insStmt(env, 'pq_' + m.id + '_' + n, { t: 'pq' })];
   if (ref) stm.push(insStmt(env, 'rf_' + via + '_' + ref, { t: 'rf', p: pid }));
   stm.push(insStmt(env, pid, pay)); inserts.forEach(([id, d]) => stm.push(insStmt(env, id, d)));
@@ -143,7 +145,8 @@ async function voidPay(env, b, w) {
   const p = await get(env, str(b.id, 40)); if (!p || p.t !== 'p') fail('not_found', 'Payment not found.'); if (p.status === 'void') bad('Already reversed.');
   const why = str(b.reason, 160); if (why.length < 3) bad('Write the reason.');
   const cfg = await cfgOf(env), c = await load(env), asat = await today(env), m = c.by[p.mem], stm = [];
-  let svBack = 0; for (const a of p.alloc) if (a.sv) { const s = c.sv.find((x) => x.id === a.sv); if (s) svBack = r2(svBack + s.amt); }
+  for (const a of p.alloc) if (a.k === 'wallet' && bal(c, m.id, 'wallet') < a.amt - 0.004) bad('The member has already spent the wallet money from this payment.');
+  let svBack = 0; for (const a of p.alloc) if (a.sv && a.k !== 'wallet') { const s = c.sv.find((x) => x.id === a.sv); if (s) svBack = r2(svBack + s.amt); }
   if (svBack > 0 && finOf(c, m, asat, cfg).free < svBack - 0.004) bad('The savings from this payment are already tied up (a guarantee, a loan or a withdrawal). Reverse those first.');
   for (const a of p.alloc) {
     if (a.k === 'charge') { const q = await get(env, a.id); stm.push(put(env, q.id, { ...q, paid: r2(Math.max(0, q.paid - a.amt)) })); }
@@ -278,17 +281,18 @@ async function loanAct0(env, act, b, w, pend) {
   if (act === 'disburse') {
     need(isOfficer(w), 'Only the treasurer disburses.'); if (l.status !== 'approved') bad('Only an approved loan is disbursed.');
     const day = DAY.test(String(b.day || '')) ? b.day : asat; if (day > asat) bad('The date cannot be in the future.');
-    const via = VIAS.includes(b.via) ? b.via : 'mpesa', ref = str(b.ref, 40).toUpperCase().replace(/\s+/g, ''), queue = b.queue === true;
-    if (!queue && via !== 'cash' && ref.length < 6) bad('Type the ' + (via === 'mpesa' ? 'M-Pesa code' : 'reference') + ', or choose “Add to the payout file”.');
+    const toW = b.to === 'wallet', via = toW ? 'wallet' : VIAS.includes(b.via) ? b.via : 'mpesa', ref = toW ? '' : str(b.ref, 40).toUpperCase().replace(/\s+/g, ''), queue = !toW && b.queue === true;
+    if (!queue && !toW && via !== 'cash' && ref.length < 6) bad('Type the ' + (via === 'mpesa' ? 'M-Pesa code' : 'reference') + ', or choose “Add to the payout file”.');
     const f = finOf(c, m, asat, cfg); if (f.loanDue > 0) bad('This member has overdue loan instalments.');
     const a = assess(c, cfg, { ...l, amt: l.amtOk }, m, asat, l.income); if (cfg.coverReq && l.kind !== 'advance' && a.cover.total < l.amtOk - 0.004) bad('Cover has dropped to ' + a.cover.total + ' since approval (guarantor savings or securities changed).');
     const prod = l.kind === 'advance' ? { rate: cfg.advRate * 12, method: 'flat' } : cfg.products.find((p) => p.id === l.product) || cfg.products[0];
     const fee = r2(l.amtOk * (cfg.procFee + cfg.insPct) / 100), net = r2(l.amtOk - fee), cash = cashPos(c);
-    if (!queue && net > cash.ch[via] + 0.004) bad('The ' + via + ' balance is only ' + cash.ch[via] + ', which is not enough to pay ' + net + '.');
+    if (!queue && !toW && net > cash.ch[via] + 0.004) bad('The ' + via + ' balance is only ' + cash.ch[via] + ', which is not enough to pay ' + net + '.');
     if (net > cash.available + 0.004) bad('The fund has only ' + cash.available + ' available (cash, M-Pesa and bank, less payouts waiting). Disbursing ' + net + ' would overdraw it.');
     const sched = schedule({ principal: l.amtOk, months: l.months, rate: prod.rate, method: prod.method, start: day });
-    const wid = 'w_' + rnd(6), wd = { t: 'w', kind: 'loan', mem: m.id, memName: m.name, memNo: m.no, loan: l.id, amt: net, to: m.pay, via: queue ? '' : via, ref: queue ? '' : ref, day, at: Date.now(), status: queue ? 'pending' : 'paid', by: nameOf(w), label: l.no };
+    const wid = 'w_' + rnd(6), wd = { t: 'w', kind: 'loan', mem: m.id, memName: m.name, memNo: m.no, loan: l.id, amt: net, to: destOf(b.dest) || m.pay, via: queue ? '' : via, ref: queue ? '' : ref, day, at: Date.now(), status: queue ? 'pending' : 'paid', by: nameOf(w), label: l.no, ...(toW ? { internal: true } : {}) };
     const stm = [insStmt(env, wid, wd), put(env, l.id, { ...l, status: 'disbursed', disb: { day, via, ref, fee, net, w: wid, by: nameOf(w) }, rate: prod.rate, method: prod.method, sched, start: day, principal: l.amtOk }), bump(env, 'cm')];
+    if (toW) stm.unshift(insStmt(env, 'sv_' + rnd(6), { t: 'sv', mem: m.id, acct: 'wallet', day, amt: net, kind: 'loan', month: '', loan: l.id }));
     if (!queue && ref) stm.unshift(insStmt(env, 'rf_out_' + via + '_' + ref, { t: 'rf', w: wid }));
     try { await env.DB.batch(stm); } catch (e) { bad('That reference has already been used for another payout.'); } return { ok: true, net, fee };
   }
@@ -299,7 +303,7 @@ async function loanAct0(env, act, b, w, pend) {
 /* ---------- special savings, fines, payouts, expenses ---------- */
 function cashPos(c) {
   const ch = { cash: 0, mpesa: 0, bank: 0, cheque: 0 }; c.pay.filter(live).forEach((p) => (ch[p.via] = r2((ch[p.via] || 0) + p.amt)));
-  c.w.filter((x) => x.status === 'paid').forEach((x) => (ch[x.via] = r2((ch[x.via] || 0) - x.amt)));
+  c.w.filter((x) => x.status === 'paid' && !x.internal).forEach((x) => (ch[x.via] = r2((ch[x.via] || 0) - x.amt)));
   c.x.forEach((x) => { if (x.kind === 'expense') ch[x.via] = r2((ch[x.via] || 0) - x.amt); else { ch[x.from] = r2((ch[x.from] || 0) - x.amt); ch[x.to] = r2((ch[x.to] || 0) + x.amt); } });
   const reserved = r2(c.w.filter((x) => x.status === 'pending').reduce((a, x) => a + x.amt, 0)), total = r2(Object.values(ch).reduce((a, x) => a + x, 0));
   return { ch, reserved, total, available: r2(total - reserved) };
@@ -319,7 +323,7 @@ async function memberAct(env, act, b, w) {
   if (act === 'exit') {
     if (m.status !== 'active') bad('This member is not active.'); if (c.loans.some((l) => l.mem === m.id && ['approved', 'disbursed', 'applied', 'assessed'].includes(l.status))) bad('Clear or cancel the member’s loans first.');
     if (locksOf(c, m.id) > 0) bad('This member guarantees a loan that is still running. Replace the guarantor first.');
-    const f = finOf(c, m, asat, cfg), net = r2(f.save + f.special - f.chOwed - f.contribLate), why = str(b.reason, 160); if (why.length < 3) bad('Write the reason for leaving.');
+    const f = finOf(c, m, asat, cfg), net = r2(f.save + f.wallet + f.special - f.chOwed - f.contribLate), why = str(b.reason, 160); if (why.length < 3) bad('Write the reason for leaving.');
     if (net < 0) bad('The member owes ' + r2(-net) + ' more than the savings held (fines, late contributions). Collect or waive it first.');
     const stm = [];
     c.sv.filter((s) => s.mem === m.id).reduce((a, s) => { a[s.acct] = r2((a[s.acct] || 0) + s.amt); return a; }, {}) && Object.entries(c.sv.filter((s) => s.mem === m.id).reduce((a, s) => { a[s.acct] = r2((a[s.acct] || 0) + s.amt); return a; }, {})).forEach(([ac, v]) => { if (v > 0) stm.push(insStmt(env, 'sv_' + rnd(6), { t: 'sv', mem: m.id, acct: ac, day: asat, amt: -v, kind: 'exit', month: '' })); });
@@ -467,6 +471,9 @@ async function report(env, b, w) {
   if (id === 'cm_payout') return { cols: ['Date', 'Member', 'Kind', 'For', '#Amount', 'To', 'Status', 'Ref'], rows: c.w.filter((x) => x.day >= f && x.day <= t).sort((a, x) => (x.at || 0) - (a.at || 0)).map((x) => [x.day, x.memNo + ' ' + x.memName, x.kind, x.label, x.amt, (x.to || {}).type + ' ' + ((x.to || {}).acc || ''), x.status === 'paid' ? 'Paid' : 'Waiting', x.ref || '']) };
   if (id === 'cm_unalloc') return { cols: ['Date', 'M-Pesa code', 'Name', 'Account typed', 'Phone', '#Amount', 'Status'], rows: (await all(env, 'u')).sort((a, x) => (x.at || 0) - (a.at || 0)).map((u) => [u.day, u.code, u.name, u.acct, u.phone, u.amt, u.status === 'open' ? 'Not matched' : 'Matched to ' + no(u.mem)]) };
   if (id === 'cm_exp') return { cols: ['Date', 'Kind', 'Category', 'Details', 'Paid from', '#Amount', 'Ref'], rows: c.x.filter((x) => x.day >= f && x.day <= t).sort((a, x) => x.day.localeCompare(a.day)).map((x) => [x.day, x.kind === 'bank' ? 'Transfer' : 'Expense', x.cat || '', x.note, x.kind === 'bank' ? x.from + ' to ' + x.to : x.via, x.amt, x.ref || '']) };
+  if (id === 'cm_wallets') { const ms = c.mem.map((m) => [m.no, m.name, m.status, bal(c, m.id, 'wallet')]).filter((r) => r[3] !== 0); return { cols: ['No', 'Name', 'Status', '#Wallet balance'], rows: ms, total: ['', 'Total', '', r2(ms.reduce((a, r) => a + r[3], 0))] }; }
+  if (id === 'cm_standing') { const rs = (await all(env, 'sx')).filter((x) => x.day >= f && x.day <= t).sort((a, x) => x.day.localeCompare(a.day)); return { cols: ['Date', 'Member', 'To', '#Amount', 'Result', 'Reason'], rows: rs.map((x) => [x.day, x.memName, x.to, x.amt, x.status === 'done' ? 'Done' : 'Failed', x.why || '']) }; }
+  if (id === 'cm_tills') { const ts = (await all(env, 'tl')).filter((x) => x.day >= f && x.day <= t).sort((a, x) => x.day.localeCompare(a.day)); return { cols: ['Date', 'Teller', 'Status', '#Float', '#Cash in', '#Cash out', '#Expected', '#Counted', '#Variance', 'Note'], rows: ts.map((x) => { const k = x.status === 'open' ? tillCalc(c, x) : null; return [x.day, x.name, x.status, x.float, k ? k.cin : x.cashIn, k ? k.cout : x.cashOut, k ? k.expected : x.expected, x.counted == null ? '' : x.counted, x.variance == null ? '' : x.variance, x.closeNote || '']; }) }; }
   if (id === 'cm_exits') return { cols: ['No', 'Name', 'Left on', 'Reason kind', 'Reason', '#Savings paid or moved', 'Paid or moved to'], rows: c.mem.filter((m) => m.status === 'exited' && m.exited >= f && m.exited <= t).sort((a, x) => (x.exited || '').localeCompare(a.exited || '')).map((m) => [m.no, m.name, m.exited, m.exitKind || 'left', m.exitWhy || '', m.exitKind === 'transferred' ? m.transferred || 0 : m.exitNet || 0, m.exitKind === 'transferred' ? 'Member ' + (m.transferToName || '') : (m.exitBen && m.exitBen.length ? m.exitBen.map((x) => x.name + ' ' + x.pct + '%').join(', ') : 'Member')]) };
   if (id === 'cm_dividends') { const ds = (await all(env, 'dv')).filter((d) => d.status === 'posted' && d.postedDay >= f && d.postedDay <= t); return { cols: ['Dividend', 'Period', 'No', 'Name', '#Average savings', '#Contributions paid', '#Meetings', '#Dividend', 'Paid as'], rows: ds.flatMap((d) => d.rows.map((r) => [d.title, d.from + ' to ' + d.to, r.no, r.name, r.scores.savings, r.scores.contrib, r.scores.attendance, r.amt, d.mode === 'payout' ? 'Payout' : 'Added to savings'])) }; }
   if (id === 'cm_ben') return { cols: ['Member', 'Beneficiary', 'Relationship', '#Share %', 'Phone', 'ID no', 'Date nominated'], rows: act.flatMap((m) => (m.ben || []).map((x) => [m.no + ' ' + m.name, x.name, x.rel, x.pct, x.phone, x.idno, m.benDay || ''])).concat(act.filter((m) => !(m.ben || []).length).map((m) => [m.no + ' ' + m.name, '(none nominated)', '', '', '', '', ''])) };
@@ -599,14 +606,147 @@ async function meetList(env, b) {
   return { meetings: ms.map((m) => ({ ...m, live: m.status === 'closed' ? m.tally : tally(m, act) })), members: act.sort((a, x) => a.no.localeCompare(x.no)).map((x) => ({ id: x.id, no: x.no, name: x.name })) };
 }
 
+
+/* ---------- member wallets, standing orders and tellers ---------- */
+// A member's wallet is a savings-type account ('wallet') the chama holds on the member's behalf. Loans can be paid into it, money can be put in
+// (M-Pesa, bank or cash at the counter), sent out (M-Pesa, bank, cash) or moved to another member. Standing orders move wallet or savings money on a
+// schedule to a member wallet or to an M-Pesa, paybill or bank account: outward orders join the payout file, where the treasurer records the real
+// transfer. Tellers work a till: they open it with a float, take cash in and pay cash out, then count it at the close and the variance is kept.
+const isTeller = (w) => hasRight(w, 'chamateller');
+const DEST = ['mpesa', 'bank', 'paybill', 'cash'];
+function destOf(d) {
+  if (!d || !DEST.includes(d.type)) return null;
+  const acc = d.type === 'mpesa' ? phone(d.acc) : str(d.acc, 40); if (d.type !== 'cash' && !acc) bad(d.type === 'mpesa' ? 'The M-Pesa number is not valid.' : 'Type the account number.');
+  if (d.type === 'bank' && str(d.bank, 40).length < 2) bad('Type the bank name.');
+  return { type: d.type, bank: str(d.bank, 40), name: str(d.name, 60), acc };
+}
+const plus = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+async function walletList(env, b) {
+  const c = await load(env), mem = str(b.mem, 40);
+  const bals = c.mem.map((m) => ({ id: m.id, no: m.no, name: m.name, status: m.status, bal: bal(c, m.id, 'wallet') })).filter((x) => x.status !== 'exited' || x.bal !== 0).sort((a, x) => a.no.localeCompare(x.no));
+  const ent = c.sv.filter((s) => s.acct === 'wallet' && (!mem || s.mem === mem)).sort((a, x) => x.day.localeCompare(a.day)).slice(0, 300).map((s) => ({ ...s, memName: (c.by[s.mem] || {}).name || '', memNo: (c.by[s.mem] || {}).no || '' }));
+  return { members: bals, total: r2(bals.reduce((a, x) => a + x.bal, 0)), entries: ent };
+}
+function tillCalc(c, t) {
+  const ins = c.pay.filter((p) => p.till === t.id && live(p) && p.via === 'cash'), outs = c.w.filter((x) => x.till === t.id && x.status === 'paid' && x.via === 'cash');
+  const cin = r2(ins.reduce((a, p) => a + p.amt, 0)), cout = r2(outs.reduce((a, x) => a + x.amt, 0));
+  const tx = ins.map((p) => ({ at: p.at, kind: 'in', mem: p.memNo + ' ' + p.memName, amt: p.amt, what: (p.alloc || []).map((a) => a.label || a.k).join(', ') || 'Deposit', no: p.no }))
+    .concat(outs.map((x) => ({ at: x.at, kind: 'out', mem: x.memNo + ' ' + x.memName, amt: x.amt, what: x.label || 'Withdrawal', no: x.id }))).sort((a, x) => x.at - a.at);
+  return { cin, cout, expected: r2(t.float + cin - cout), tx };
+}
+async function walletTx(env, b, w, till) {
+  const off = isOfficer(w); need(off || till, 'Only the treasurer, or a teller with an open till, does this.');
+  const cfg = await cfgOf(env), c = await load(env), asat = await today(env), m = c.by[str(b.mem, 40)]; if (!m || m.t !== 'm') fail('not_found', 'Member not found.'); if (m.status !== 'active') bad('This member is not active.');
+  const kind = String(b.kind || ''), amt = money(b.amt);
+  if (kind === 'deposit') return { ok: true, pay: await receive(env, c, cfg, { mem: m.id, amt, via: till ? 'cash' : b.via, ref: b.ref, target: 'wallet', note: b.note, till: till ? till.id : '', day: asat }, w) };
+  if (kind === 'transfer') {
+    const to = c.by[str(b.to, 40)]; if (!to || to.t !== 'm' || to.status !== 'active' || to.id === m.id) bad('Choose another active member to send to.');
+    if (amt > bal(c, m.id, 'wallet') + 0.004) bad('The wallet holds only ' + bal(c, m.id, 'wallet') + '.');
+    await env.DB.batch([insStmt(env, 'sv_' + rnd(6), { t: 'sv', mem: m.id, acct: 'wallet', day: asat, amt: -amt, kind: 'transfer-out', month: '', to: to.id }), insStmt(env, 'sv_' + rnd(6), { t: 'sv', mem: to.id, acct: 'wallet', day: asat, amt, kind: 'transfer-in', month: '', from: m.id }), bump(env, 'cm')]); return { ok: true };
+  }
+  if (kind !== 'withdraw') bad('Choose deposit, withdraw or transfer.');
+  if (amt > bal(c, m.id, 'wallet') + 0.004) bad('The wallet holds only ' + bal(c, m.id, 'wallet') + '.');
+  const via = till ? 'cash' : VIAS.includes(b.via) ? b.via : 'cash', ref = str(b.ref, 40).toUpperCase().replace(/\s+/g, ''), queue = !till && b.queue === true, cash = cashPos(c), dest = destOf(b.dest);
+  if (!queue && via !== 'cash' && ref.length < 6) bad('Type the transaction code, or choose “Add to the payout file”.');
+  if (!queue && amt > cash.ch[via] + 0.004) bad('The ' + via + ' balance is only ' + cash.ch[via] + '.'); if (amt > cash.available + 0.004) bad('The fund has only ' + cash.available + ' available.');
+  if (till) { const tc = tillCalc(c, till); if (amt > tc.expected + 0.004) bad('The till holds only ' + tc.expected + '. Ask the treasurer for more float.'); }
+  const wid = 'w_' + rnd(6), stm = [insStmt(env, wid, { t: 'w', kind: 'wallet', mem: m.id, memName: m.name, memNo: m.no, amt, to: dest || m.pay, via: queue ? '' : via, ref: queue ? '' : ref, day: asat, at: Date.now(), status: queue ? 'pending' : 'paid', by: nameOf(w), label: 'Wallet withdrawal', till: till ? till.id : '' }),
+    insStmt(env, 'sv_' + rnd(6), { t: 'sv', mem: m.id, acct: 'wallet', day: asat, amt: -amt, kind: 'withdraw', month: '', w: wid }), bump(env, 'cm')];
+  if (!queue && ref) stm.unshift(insStmt(env, 'rf_out_' + via + '_' + ref, { t: 'rf', w: wid }));
+  try { await env.DB.batch(stm); } catch (e) { bad('That reference has already been used for another payout.'); } return { ok: true };
+}
+/* standing orders */
+async function soSave(env, b, w) {
+  need(isOfficer(w), 'Only the treasurer sets up standing orders.');
+  const d = b.data || {}, c = await load(env), asat = await today(env), m = c.by[str(d.mem, 40)]; if (!m || m.t !== 'm' || m.status !== 'active') bad('Choose an active member.');
+  const old = d.id ? await get(env, str(d.id, 40)) : null; if (d.id && (!old || old.t !== 'so')) fail('not_found', 'Standing order not found.');
+  const freq = d.freq === 'weekly' ? 'weekly' : 'monthly', n = Math.floor(Number(d.day)), day = freq === 'monthly' ? (n >= 1 && n <= 28 ? n : 1) : (n >= 0 && n <= 6 ? n : 6);
+  const start = DAY.test(String(d.start || '')) ? d.start : asat, end = DAY.test(String(d.end || '')) ? d.end : ''; if (end && end < start) bad('The end date is before the start date.');
+  let dest; if (d.dest && d.dest.type === 'member') { const t = c.by[str(d.dest.mem, 40)]; if (!t || t.t !== 'm' || t.status !== 'active' || t.id === m.id) bad('Choose another active member to receive.'); dest = { type: 'member', mem: t.id, name: t.name }; } else dest = destOf(d.dest) || bad('Choose where the money goes.');
+  const rec = { t: 'so', mem: m.id, memName: m.name, memNo: m.no, amt: money(d.amt), freq, day, start, end, source: d.source === 'savings' ? 'savings' : 'wallet', dest, note: str(d.note, 120), status: old ? old.status : 'active', last: old ? old.last : '', runs: old ? old.runs : 0, at: old ? old.at : Date.now(), by: old ? old.by : nameOf(w) };
+  const id = old ? old.id : 'so_' + rnd(6); await env.DB.batch([old ? put(env, id, rec) : insStmt(env, id, rec), bump(env, 'cm')]); return { ok: true, id };
+}
+async function soAct(env, b, w) {
+  need(isOfficer(w), 'Only the treasurer changes standing orders.'); const o = await get(env, str(b.id, 40)); if (!o || o.t !== 'so') fail('not_found', 'Standing order not found.');
+  const what = { pause: 'paused', resume: 'active', cancel: 'cancelled' }[b.what]; if (!what) bad('Unknown action.'); if (o.status === 'cancelled') bad('This order is cancelled.');
+  await env.DB.batch([put(env, o.id, { ...o, status: what }), bump(env, 'cm')]); return { ok: true };
+}
+async function soList(env) {
+  const orders = (await all(env, 'so')).sort((a, x) => (x.at || 0) - (a.at || 0)), runs = (await all(env, 'sx')).sort((a, x) => x.day.localeCompare(a.day) || (x.at || 0) - (a.at || 0)).slice(0, 300);
+  return { orders, runs };
+}
+function soDates(o, from, to) {
+  const out = []; let d = from < plus(to, -120) ? plus(to, -120) : from;
+  for (; d <= to && out.length < 40; d = plus(d, 1)) { if (o.end && d > o.end) break; if (d < o.start) continue; if (o.freq === 'monthly' ? Number(d.slice(8)) === o.day : new Date(d + 'T00:00:00Z').getUTCDay() === o.day) out.push(d); }
+  return out;
+}
+async function soRun(env, w) {
+  need(isOfficer(w), 'Only the treasurer runs standing orders.');
+  const cfg = await cfgOf(env), c = await load(env), asat = await today(env), orders = (await all(env, 'so')).filter((o) => o.status === 'active'); let ok = 0, failed = 0;
+  for (const o of orders) {
+    const m = c.by[o.mem]; let last = o.last, okN = 0;
+    for (const d of soDates(o, o.last ? plus(o.last, 1) : o.start, asat)) {
+      const sid = o.id.slice(3) + '_' + d, base = { t: 'sx', so: o.id, mem: o.mem, memName: o.memName, day: d, amt: o.amt, at: Date.now(), to: o.dest.type === 'member' ? 'Member ' + o.dest.name : (o.dest.bank ? o.dest.bank + ' ' : '') + o.dest.type + ' ' + o.dest.acc };
+      let why = ''; const cash = cashPos(c);
+      if (!m || m.status !== 'active') why = 'Member is no longer active.';
+      else if (o.source === 'wallet' && bal(c, m.id, 'wallet') < o.amt - 0.004) why = 'Wallet balance too low (' + bal(c, m.id, 'wallet') + ').';
+      else if (o.source === 'savings' && finOf(c, m, asat, cfg).free < o.amt - 0.004) why = 'Free savings too low.';
+      else if (o.dest.type !== 'member' && o.amt > cash.available + 0.004) why = 'Not enough in the fund.';
+      const stm = [];
+      if (why) stm.push(insStmt(env, 'sx_' + sid, { ...base, status: 'failed', why }));
+      else {
+        const acct = o.source === 'wallet' ? 'wallet' : 'main', wid = 'w_' + rnd(6);
+        stm.push(insStmt(env, 'sx_' + sid, { ...base, status: 'done', w: o.dest.type === 'member' ? '' : wid }), insStmt(env, 'sv_' + rnd(6), { t: 'sv', mem: m.id, acct, day: d, amt: -o.amt, kind: 'standing', month: '', so: o.id }));
+        c.sv.push({ mem: m.id, acct, day: d, amt: -o.amt, status: 'ok' });
+        if (o.dest.type === 'member') { stm.push(insStmt(env, 'sv_' + rnd(6), { t: 'sv', mem: o.dest.mem, acct: 'wallet', day: d, amt: o.amt, kind: 'standing-in', month: '', from: m.id, so: o.id })); c.sv.push({ mem: o.dest.mem, acct: 'wallet', day: d, amt: o.amt, status: 'ok' }); }
+        else { stm.push(insStmt(env, wid, { t: 'w', kind: 'standing', mem: m.id, memName: m.name, memNo: m.no, amt: o.amt, to: o.dest, via: '', ref: '', day: d, at: Date.now(), status: 'pending', by: 'Standing order', label: 'Standing order ' + (o.note || o.dest.name || ''), so: o.id })); c.w.push({ amt: o.amt, status: 'pending' }); }
+      }
+      try { await env.DB.batch(stm); why ? failed++ : (ok++, okN++); last = d; } catch (e) { last = d; }
+    }
+    if (last !== o.last) await env.DB.batch([put(env, o.id, { ...o, last, runs: (o.runs || 0) + okN }), bump(env, 'cm')]);
+  }
+  return { ok: true, done: ok, failed };
+}
+/* tellers */
+async function myTill(env, w) { const id = w.id || 'dev'; return (await all(env, 'tl')).find((t) => t.user === id && t.status === 'open') || null; }
+async function tillAct(env, act, b, w) {
+  need(isOfficer(w) || isTeller(w), 'You are not a teller.');
+  const asat = await today(env), c = await load(env);
+  if (act === 'tl-open') {
+    if (await myTill(env, w)) bad('You already have a till open. Close it first.');
+    const fl = Number(b.float || 0); if (!(fl >= 0 && fl <= 1e7)) bad('Enter the opening float.');
+    const id = 'tl_' + rnd(6); await env.DB.batch([insStmt(env, id, { t: 'tl', user: w.id || 'dev', name: nameOf(w), day: asat, float: r2(fl), status: 'open', at: Date.now(), note: str(b.note, 100) }), bump(env, 'cm')]); return { ok: true, id };
+  }
+  if (act === 'tl-state') {
+    const t = await myTill(env, w), all2 = isOfficer(w) ? (await all(env, 'tl')).sort((a, x) => (x.at || 0) - (a.at || 0)).slice(0, 100).map((q) => ({ ...q, ...(q.status === 'open' ? { calc: (({ cin, cout, expected }) => ({ cin, cout, expected }))(tillCalc(c, q)) } : {}) })) : [];
+    return { till: t ? { ...t, calc: tillCalc(c, t) } : null, tills: all2, asat };
+  }
+  if (act === 'tl-tx') {
+    const t = await myTill(env, w); if (!t) bad('Open your till first.');
+    const kind = String(b.kind || '');
+    if (kind === 'withdraw' || (kind === 'deposit' && (b.target || 'wallet') === 'wallet')) return walletTx(env, { ...b, kind, via: 'cash' }, w, t);
+    if (kind !== 'deposit') bad('Choose deposit or withdraw.');
+    const cfg = await cfgOf(env); return { ok: true, pay: await receive(env, c, cfg, { mem: str(b.mem, 40), amt: b.amt, via: 'cash', target: b.target || 'auto', till: t.id, note: b.note, day: asat }, w) };
+  }
+  if (act === 'tl-close') {
+    const t = (isOfficer(w) && b.id ? await get(env, str(b.id, 40)) : await myTill(env, w)); if (!t || t.t !== 'tl' || t.status !== 'open') bad('There is no open till to close.');
+    if (!isOfficer(w) && t.user !== (w.id || 'dev')) bad('That is not your till.');
+    const counted = Number(b.counted); if (!(counted >= 0)) bad('Enter the cash you counted.'); const tc = tillCalc(c, t), vr = r2(counted - tc.expected), note = str(b.note, 160);
+    if (Math.abs(vr) > 0.004 && note.length < 3) bad('The count differs from the expected cash by ' + vr + '. Write the reason.');
+    await env.DB.batch([put(env, t.id, { ...t, status: 'closed', closed: Date.now(), closeDay: asat, cashIn: tc.cin, cashOut: tc.cout, expected: tc.expected, counted: r2(counted), variance: vr, closeNote: note, closedBy: nameOf(w) }), bump(env, 'cm')]); return { ok: true, variance: vr };
+  }
+  fail('not_found', 'Unknown action.');
+}
+
 /* ---------- route ---------- */
 export async function chamaRoute(req, env, path, b, who) {
   needMod(env, 'chama');
   if (!who || who.lvl < 1) fail('unauthenticated', 'Sign in first.');
-  need(isOfficer(who) || isCommittee(who), 'You have no chama rights.');
+  need(isOfficer(who) || isCommittee(who) || isTeller(who), 'You have no chama rights.');
   const act = path.replace(/^\/api\/chama\//, ''), origin = new URL(req.url).origin;
+  if (!isOfficer(who) && !isCommittee(who)) need(['cfg', 'members', 'stmt', 'wallets', 'tl-open', 'tl-state', 'tl-tx', 'tl-close'].includes(act), 'Tellers can only use the counter.');
   switch (act) {
-    case 'cfg': { const cfg = await cfgOf(env); return J({ cfg: { ...cfg, c2bToken: isOfficer(who) ? cfg.c2bToken : '' }, me: { officer: isOfficer(who), committee: isCommittee(who), id: who.id || '' }, c2bUrl: cfg.c2bToken && isOfficer(who) ? origin + '/api/chama/c2b/' + env.T + '/' + cfg.c2bToken : '', stkReady: !!(env.MPESA_CONSUMER_KEY && env.MPESA_CONSUMER_SECRET && env.MPESA_PASSKEY && env.MPESA_SHORTCODE), asat: await today(env) }); }
+    case 'cfg': { const cfg = await cfgOf(env); return J({ cfg: { ...cfg, c2bToken: isOfficer(who) ? cfg.c2bToken : '' }, me: { teller: isTeller(who), officer: isOfficer(who), committee: isCommittee(who), id: who.id || '' }, c2bUrl: cfg.c2bToken && isOfficer(who) ? origin + '/api/chama/c2b/' + env.T + '/' + cfg.c2bToken : '', stkReady: !!(env.MPESA_CONSUMER_KEY && env.MPESA_CONSUMER_SECRET && env.MPESA_PASSKEY && env.MPESA_SHORTCODE), asat: await today(env) }); }
     case 'cfg-save': { need(isOfficer(who), 'Only the treasurer changes setup.'); const old = (await getDoc(env, 'cm/cfg')) || {}; await env.DB.batch([put(env, 'cfg', cfgClean(b.data || {}, old)), bump(env, 'cm')]); return J({ ok: true }); }
     case 'token': { need(isOfficer(who), 'Only the treasurer makes the key.'); const old = (await getDoc(env, 'cm/cfg')) || {}, t = rnd(16) + rnd(16); await env.DB.batch([put(env, 'cfg', { ...DEF, ...old, t: 'cfg', c2bToken: t }), bump(env, 'cm')]); return J({ ok: true, url: origin + '/api/chama/c2b/' + env.T + '/' + t }); }
     case 'dash': return J(await dash(env, who));
@@ -644,6 +784,13 @@ export async function chamaRoute(req, env, path, b, who) {
     case 'meet-close': return J(await meetClose(env, b, who));
     case 'meet-minutes': return J(await meetMinutes(env, b, who));
     case 'meet-del': return J(await meetDel(env, b, who));
+    case 'wallets': return J(await walletList(env, b));
+    case 'wallet-tx': return J(await walletTx(env, b, who, null));
+    case 'so-list': return J(await soList(env));
+    case 'so-save': return J(await soSave(env, b, who));
+    case 'so-act': return J(await soAct(env, b, who));
+    case 'so-run': return J(await soRun(env, who));
+    case 'tl-open': case 'tl-state': case 'tl-tx': case 'tl-close': return J(await tillAct(env, act, b, who));
     case 'report': return J(await report(env, b, who));
     default: fail('not_found', 'Unknown action.');
   }

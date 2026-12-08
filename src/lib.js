@@ -130,7 +130,7 @@ export const MODULES = [
 ];
 export const MODULE_IDS = MODULES.map((m) => m.id);
 /* editions: the same engine can be deployed as a narrower product. EDITION="sbe" (wrangler [vars]) keeps only these functions. */
-export const SBE_MODS = ['clock', 'station', 'attendance', 'leave', 'approvals', 'payroll', 'reports', 'audit', 'sms', 'stores', 'procure', 'assets', 'accounts', 'biz', 'rental', 'chama'];
+export const SBE_MODS = ['clock', 'station', 'attendance', 'leave', 'approvals', 'payroll', 'reports', 'audit', 'sms', 'stores', 'procure', 'assets', 'accounts', 'biz', 'rental', 'chama', 'market', 'hotel'];
 let ED = null;
 export const setEdition = (env) => { ED = env && env.EDITION === 'sbe' ? SBE_MODS : null; };
 export const editionMods = () => ED;
@@ -177,6 +177,7 @@ export const RIGHTS = [
   { id: 'marketcash', name: 'Shop cashier', desc: 'Open a shift, sell at the till, take customer payments, close own shift' },
   { id: 'chama', name: 'Chama treasurer', desc: 'Register members, receive contributions and loan repayments, run monthly interest and penalties, disburse loans, record payouts and expenses' },
   { id: 'chamacom', name: 'Chama loans committee', desc: 'Assess loan applications, add guarantors and securities, approve or decline loans' },
+  { id: 'chamateller', name: 'Chama teller', desc: 'Open a till with a float, take cash deposits and loan repayments, pay cash withdrawals from member wallets, count the till at the close' },
   { id: 'elections', name: 'Elections officer', desc: 'Set up elections, enter and vet nominations, open and close voting, count and announce results' },
 ];
 export const RIGHT_IDS = RIGHTS.map((r) => r.id);

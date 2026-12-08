@@ -41,11 +41,13 @@ export const CATS = [
   ...X('over', ['Electricity', 'Transport and delivery', 'Insurance', 'Land rent or lease', 'Phone and internet', 'Bank and M-Pesa charges', 'Taxes and levies', 'Administration', 'Security', 'Marketing', 'Loan interest']),
   ...X('house', ['Food and groceries', 'Household rent', 'Water, power and gas', 'Medical and health', 'Clothing', 'Household transport', 'Insurance and savings', 'Social and church', 'Other household']),
   ...X('edu', ['School fees', 'Books and stationery', 'Uniform', 'Boarding and school meals', 'Transport to school', 'Tuition and extra classes', 'College or university', 'Other education']),
+  ...X('over', ['Stock for resale', 'M-Pesa float and agency charges', 'Internet bandwidth and data', 'Paper, ink and toner', 'Computer and device repairs', 'Business permit and county licences', 'Cleaning and laundry', 'Kitchen and food supplies', 'Room supplies and linen', 'Rent of premises', 'Statutory deductions (NSSF, SHIF, housing levy)', 'Building repairs', 'Furniture and small equipment', 'Professional fees (legal, audit)', 'Fines and penalties', 'Subscriptions and software', 'Vehicle running costs', 'Salon and shop supplies']),
+  ...X('house', ['Funeral and welfare', 'Holidays and leisure', 'Personal care', 'Loan and mortgage repayments', 'Pension and investments', 'Donations and tithe', 'Travel and accommodation', 'TV, streaming and subscriptions', 'Domestic help', 'Home repairs and furniture', 'Gifts and celebrations']),
   { id: 'ot_other', name: 'Other expenses', type: 'expense', group: 'other' },
-  ...I(['Sale of produce', 'Sale of eggs', 'Sale of milk', 'Sale of meat and animals', 'Sale of manure and by-products', 'Services and hire', 'Rent received', 'Interest received', 'Gifts and support received', 'Salary or wages received', 'Other income']),
+  ...I(['Sale of produce', 'Sale of eggs', 'Sale of milk', 'Sale of meat and animals', 'Sale of manure and by-products', 'Services and hire', 'Rent received', 'Interest received', 'Gifts and support received', 'Salary or wages received', 'M-Pesa and agency commissions', 'Airtime and bundles commission', 'Cyber, printing and photocopy services', 'Sale of goods (grocery and shop)', 'Room and accommodation', 'Food and drinks sales', 'Transport and hire income', 'Salon and personal services', 'Other income']),
 ];
 const catsOf = async (env) => { const c = (await getDoc(env, 'pj/cfg')) || {}; return [...CATS, ...(c.cats || [])]; };
-const KINDS = ['farming', 'poultry', 'livestock', 'rental', 'trading', 'construction', 'household', 'education', 'other'];
+const KINDS = ['farming', 'poultry', 'livestock', 'rental', 'trading', 'construction', 'household', 'education', 'mpesa', 'cyber', 'grocery', 'hotel', 'transport', 'salon', 'other'];
 const WK = ['casual', 'temporary', 'contract', 'permanent', 'family'];
 const WCAT = { casual: 'lab_casual', temporary: 'lab_temp', contract: 'lab_temp', permanent: 'lab_perm', family: 'lab_family' };
 const VIAS = ['cash', 'mpesa', 'bank', 'credit', 'petty'];
@@ -169,8 +171,44 @@ async function entryAdd(env, b, w) {
   if (['mpesa', 'bank'].includes(via) && str(b.ref, 40).length && str(b.ref, 40).length < 4) bad('The reference looks too short.');
   let cat = '', catName = ''; if (['income', 'expense'].includes(kind)) { const cats = await catsOf(env), c = cats.find((x) => x.id === str(b.cat, 40) && x.type === kind); if (!c) bad('Choose the ' + (kind === 'income' ? 'income' : 'expense') + ' category.'); cat = c.id; catName = c.name; }
   const member = str(b.member, 40); if (member) { const m = await get(env, member); if (!m || m.t !== 'mb') bad('Choose a household member.'); }
-  const e = await entryStm(env, { proj, kind, date, amt, cat, catName, via, desc: b.desc, party: b.party, ref: b.ref, member, phase: ['prep', 'run', 'expand'].includes(b.phase) ? b.phase : 'run', by: nameOf(w) });
+  const shId = str(b.sh, 40); let shDoc = null; if (shId) { shDoc = await get(env, shId); if (!shDoc || shDoc.t !== 'sh') bad('Choose the owner or director from the register.'); if (!['capin', 'draw', 'loanin', 'loanout'].includes(kind)) bad('Only capital, loans and drawings can be linked to an owner or director.'); }
+  const e = await entryStm(env, { proj, kind, date, amt, cat, catName, via, desc: b.desc, party: b.party, ref: b.ref, member, phase: ['prep', 'run', 'expand'].includes(b.phase) ? b.phase : 'run', by: nameOf(w), extra: shDoc ? { sh: shDoc.id, shName: shDoc.name, source: str(b.source, 40) } : undefined });
   await env.DB.batch([...e.stm, bump(env, 'pj')]); return { ok: true, id: e.id, no: e.doc.no };
+}
+
+/* ---------- owners, directors and beneficiaries ---------- */
+// People with a stake who do not clock in: owners, directors, shareholders, partners, investors, landlords and beneficiaries. Each has a share, may be tied
+// to one project, to all projects or to the rental property, and every shilling of their private income put into the business (capital or loan) or
+// taken out (drawings, dividends, loan repayments) is tracked against them.
+const SHR = ['owner', 'director', 'shareholder', 'partner', 'investor', 'landlord', 'trustee', 'beneficiary', 'other'];
+async function shSave(env, b, w) {
+  need(R(w).mgr || hasRight(w, 'rental'), 'Only the owner or the property manager keeps this register.'); const d = b.data || {}, name = str(d.name, 80); if (name.length < 2) bad('Type the full name.');
+  const old = b.id ? await get(env, str(b.id, 40)) : null; if (b.id && (!old || old.t !== 'sh')) fail('not_found', 'Person not found.');
+  const role = SHR.includes(d.role) ? d.role : 'owner', share = num(d.share, 0, 100, 0), fee = num(d.fee, 0, 100, 0); let scope = str(d.scope, 40);
+  if (scope && scope !== 'rental') { const p = await get(env, scope); if (!p || p.t !== 'pr') bad('Choose a project, the rental property, or leave it for all projects.'); }
+  const id = old ? old.id : 'sh_' + rnd(5), active = d.active !== false, others = (await all(env, 'sh')).filter((x) => x.id !== id && x.active !== false && (x.scope || '') === scope).reduce((a, x) => a + (x.share || 0), 0);
+  if (active && others + share > 100.001) bad('The shares for this scope would add up to ' + r2(others + share) + '%. They cannot pass 100%.');
+  const doc = { ...(old || {}), t: 'sh', name, role, share, fee, scope, phone: str(d.phone, 20), email: str(d.email, 60), idNo: str(d.idNo, 20), bank: str(d.bank, 60), acc: str(d.acc, 40), user: str(d.user, 40), note: str(d.note, 160), active };
+  await env.DB.batch([old ? put(env, id, doc) : mk(env, id, doc), bump(env, 'pj')]); return { ok: true, id };
+}
+async function rentalNet(env, from, to) {
+  const r = (await env.DB.prepare("SELECT data FROM docs WHERE tn=? AND col='rt' AND json_extract(data,'$.t')='py' LIMIT 60000").bind(env.T).all()).results.map((x) => JSON.parse(x.data));
+  return r2(r.filter((p) => p.status !== 'void' && p.via !== 'credit' && p.via !== 'deposit' && p.day >= from && p.day <= to).reduce((a, p) => a + p.amt, 0));
+}
+export async function stakeCalc(env, from, to) {
+  const [sh, tx, prs] = await Promise.all([all(env, 'sh'), all(env, 'tx'), all(env, 'pr')]), live = tx.filter((t) => t.status === 'ok'), inP = (t) => t.date >= from && t.date <= to, rent = await rentalNet(env, from, to);
+  const profit = (ids) => r2(live.filter((t) => inP(t) && ids.has(t.proj)).reduce((a, t) => a + (t.kind === 'income' ? t.amt : t.kind === 'expense' ? -t.amt : 0), 0)), allIds = new Set(prs.map((p) => p.id));
+  return sh.sort((a, c) => a.name.localeCompare(c.name)).map((x) => {
+    const m = live.filter((t) => t.sh === x.id && inP(t)), S = (k) => r2(m.filter((t) => t.kind === k).reduce((a, t) => a + t.amt, 0));
+    const base = x.scope === 'rental' ? r2(rent * (1 - (x.fee || 0) / 100)) : profit(x.scope ? new Set([x.scope]) : allIds), pshare = r2(base * (x.share || 0) / 100);
+    const capin = S('capin'), loanin = S('loanin'), loanout = S('loanout'), draw = S('draw');
+    return { id: x.id, name: x.name, role: x.role, share: x.share || 0, scope: x.scope || '', scopeName: x.scope === 'rental' ? 'Rental property' : x.scope ? (prs.find((p) => p.id === x.scope) || {}).name || '' : 'All projects', fee: x.fee || 0, phone: x.phone, email: x.email, idNo: x.idNo, bank: x.bank, acc: x.acc, active: x.active !== false, note: x.note || '', capin, loanin, loanout, draw, base, pshare, owedToThem: r2(loanin - loanout), net: r2(pshare - draw) };
+  });
+}
+async function shStatement(env, b) {
+  const x = await get(env, str(b.id, 40)); if (!x || x.t !== 'sh') fail('not_found', 'Person not found.'); const asat = await today(env), from = DAY.test(String(b.from || '')) ? b.from : '2000-01-01', to = DAY.test(String(b.to || '')) ? b.to : asat;
+  const calc = (await stakeCalc(env, from, to)).find((r) => r.id === x.id), ent = (await all(env, 'tx')).filter((t) => t.sh === x.id && t.status === 'ok' && t.date >= from && t.date <= to).sort((a, c) => a.date.localeCompare(c.date)).map((t) => ({ date: t.date, no: t.no, kind: t.kind, amt: t.amt, projName: t.projName, via: t.via, source: t.source || '', desc: t.desc }));
+  return { person: calc, entries: ent, from, to, asat };
 }
 async function labourAdd(env, b, w) {
   const sc = await scope(env, w), proj = await get(env, str(b.proj, 40)); if (!proj || proj.t !== 'pr') fail('not_found', 'Choose the project.'); need(canRecord(sc, proj), 'You can only record for the projects you own or manage.'); if (proj.status === 'closed') bad('This project is closed.');
@@ -271,6 +309,7 @@ async function report(env, b, w) {
   if (['bz_plan', 'bz_budget', 'bz_profit'].includes(String(b.id || ''))) return planReport(env, b, w, String(b.id));
   const id = String(b.id || ''), D = await data(env, w, b), { tx, assets, cats, from, to, prs } = D, by = ['day', 'month', 'year'].includes(b.by) ? b.by : 'month', inP = (t) => t.date >= from && t.date <= to, S = (rows, cols) => ({ cols, rows, title: D.title, from, to });
   const mbs = await all(env, 'mb'), nm = Object.fromEntries(mbs.map((m) => [m.id, m.name]));
+  if (id === 'bz_stake') { const rs = await stakeCalc(env, D.from, D.to); return { cols: ['Name', 'Role', 'Scope', '#Share %', '#Capital put in', '#Loans in', '#Loans repaid', '#Drawn / paid out', '#Profit base', '#Share of profit', '#Share less drawn'], rows: rs.map((x) => [x.name, x.role, x.scopeName, x.share, x.capin, x.loanin, x.loanout, x.draw, x.base, x.pshare, x.net]) }; }
   if (id === 'bz_pl') { const x = pl(D); return S(x.rows, ['Item', '#Amount (KES)']); }
   if (id === 'bz_bs') { const x = bs(D); return { ...S(x.rows, ['Item', '#Amount (KES)']), note: x.balanced ? 'As at ' + to + '. The balance sheet balances.' : 'As at ' + to + '. Does not balance, please check entries.' }; }
   if (id === 'bz_cash') { const x = cf(D); return S(x.rows, ['Item', '#Amount (KES)']); }
@@ -476,7 +515,7 @@ async function sheetList(env, b, w) {
 /* ---------- the route ---------- */
 export async function bizRoute(req, env, path, b, who) {
   needMod(env, 'biz'); const act = path.replace(/^\/api\/biz\//, '');
-  if (!who || who.lvl < 1) fail('unauthenticated', 'Sign in first.'); const r = R(who); need(r.mgr || r.op || r.view, 'You have no rights in Projects and household.');
+  if (!who || who.lvl < 1) fail('unauthenticated', 'Sign in first.'); const r = R(who); need(r.mgr || r.op || r.view || (act.startsWith('sh-') && hasRight(who, 'rental')), 'You have no rights in Projects and household.');
   switch (act) {
     case 'cfg': { const cats = await catsOf(env), cfg = (await getDoc(env, 'pj/cfg')) || {}; return J({ cats, groups: G, phases: PHASE, me: { ...r, id: who.id || '' }, org: cfg.name || '', asat: await today(env) }); }
     case 'cfg-save': { need(r.mgr, 'Only the owner changes setup.'); const old = (await getDoc(env, 'pj/cfg')) || {}, d = b.data || {}, cs = (Array.isArray(d.cats) ? d.cats : []).slice(0, 80).map((c) => ({ id: /^cx_\w{2,12}$/.test(String(c.id || '')) ? c.id : 'cx_' + rnd(4), name: str(c.name, 50), type: c.type === 'income' ? 'income' : 'expense', group: c.type === 'income' ? 'income' : (G[c.group] ? c.group : 'other') })).filter((c) => c.name.length > 1); await env.DB.batch([putStmt(env, 'pj', 'cfg', { ...old, t: 'cfg', name: str(d.name, 80), cats: cs }), bump(env, 'pj')]); return J({ ok: true }); }
@@ -484,6 +523,9 @@ export async function bizRoute(req, env, path, b, who) {
     case 'projects': return J(await projectsView(env, who));
     case 'project-save': return J(await projSave(env, b, who));
     case 'owner-move': return J(await transferOwner(env, b, who));
+    case 'sh-list': return J({ people: await stakeCalc(env, '2000-01-01', await today(env)), roles: SHR });
+    case 'sh-save': return J(await shSave(env, b, who));
+    case 'sh-statement': return J(await shStatement(env, b));
     case 'members': { const sc = await scope(env, who); return J({ members: (await all(env, 'mb')).sort((a, c) => a.name.localeCompare(c.name)), mgr: sc.r.mgr }); }
     case 'member-save': return J(await memberSave(env, b, who));
     case 'workers': return J({ workers: (await all(env, 'wk')).sort((a, c) => a.name.localeCompare(c.name)) });

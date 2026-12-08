@@ -7,6 +7,7 @@
 //  - a paid invoice cannot be voided until its payment is reversed; voids and reversals write reversing journals
 //  - the tenant portal opens only with phone number and the tenant's own code, with limits on wrong tries
 //  - every invoice, payment, refund and deposit movement posts to Accounts when the rental accounts are mapped
+import { stakeCalc } from './biz.js';
 import { J, fail, hasRight, hasMod, needMod, getDoc, putStmt, bump, rnd, throttle, clearThrottle, same } from './lib.js';
 import { localDate } from './kiosk-logic.js';
 import { r2, addMonths, daysBetween } from './chcalc.js';
@@ -365,9 +366,9 @@ async function tenantFin(env, tid) {
 }
 async function tenantView(env, b, w) {
   need(isClerk(w), 'Not allowed.'); const t = await get(env, str(b.id, 40)); if (!t || t.t !== 't') fail('not_found', 'Tenant not found.'); const f = await tenantFin(env, t.id);
-  const ags = (await all(env, 'ag')).filter((a) => a.tenant === t.id), pays = (await all(env, 'py')).filter((p) => p.tenant === t.id).sort((a, c) => c.at - a.at).slice(0, 60), out = [];
+  const ags = (await all(env, 'ag')).filter((a) => a.tenant === t.id), pays = (await all(env, 'py')).filter((p) => p.tenant === t.id).sort((a, c) => c.at - a.at).slice(0, 100), out = [], invAll = (await all(env, 'iv')).filter((i) => i.tenant === t.id).sort((a, c) => (c.due || '').localeCompare(a.due || '')).slice(0, 200);
   for (const a of ags) out.push({ ...a, held: a.status === 'active' ? await depHeld(env, a) : 0 });
-  return { tenant: { ...t, code: isMgr(w) ? t.code : '' }, ...f, agreements: out, payments: pays };
+  return { tenant: { ...t, code: isMgr(w) ? t.code : '' }, ...f, agreements: out, payments: pays, invAll };
 }
 async function dash(env) {
   const asat = await today(env), m = asat.slice(0, 7), [us, ivs, pys, aps, ags, ums] = await Promise.all([all(env, 'u'), all(env, 'iv'), all(env, 'py'), all(env, 'ap'), all(env, 'ag'), all(env, 'um')]);
@@ -391,6 +392,7 @@ async function report(env, b) {
   if (id === 'rt_utilities') { const R = []; ivs.filter((i) => i.kind === 'util' && i.month >= from.slice(0, 7) && i.month <= to.slice(0, 7)).forEach((i) => (i.readings || []).forEach((r) => R.push([i.month, i.unitNo, i.tenantName, r.k === 'water' ? 'Water' : 'Electricity', r.prev, r.curr, r.units, r.rate, r.amt, i.no]))); return { cols: ['Month', 'Unit', 'Tenant', 'Meter', '#Previous', '#Current', '#Units', '#Rate', '#Amount', 'Invoice'], rows: R.sort((a, c) => a[0].localeCompare(c[0]) || a[1].localeCompare(c[1])) }; }
   if (id === 'rt_penalties') return { cols: ['Date', 'Invoice', 'Unit', 'Tenant', 'Kind', 'Details', '#Amount', '#Paid'], rows: ivs.filter((i) => (i.kind === 'late' || i.kind === 'charge') && i.day >= from && i.day <= to).map((i) => [i.day, i.no, i.unitNo, i.tenantName, i.kind === 'late' ? 'Late payment' : i.items[0].k === 'damage' ? 'Damage' : 'Other', i.items.map((x) => x.desc).join('; '), i.total, i.paid]) };
   if (id === 'rt_deposits') { const ags = await all(env, 'ag'), R = []; for (const a of ags.filter((x) => x.status === 'active')) R.push([a.unitNo, a.tenantName, a.deposit, await depHeld(env, a)]); R.push(['Total', '', sum(R, (x) => x[2]), sum(R, (x) => x[3])]); return { cols: ['Unit', 'Tenant', '#Deposit due', '#Held'], rows: R }; }
+  if (id === 'rt_owners') { const rs = (await stakeCalc(env, from, to)).filter((x) => x.scope === 'rental' && x.active); return { cols: ['Name', 'Role', '#Share %', '#Management fee %', '#Rent collected (all owners)', '#Share after fee'], rows: rs.map((x) => [x.name, x.role, x.share, x.fee, x.base === 0 ? 0 : r2(x.base / (1 - x.fee / 100)), x.pshare]), note: 'Cash collected from tenants in the period, before property expenses, shared by ownership percentage.' }; }
   if (id === 'rt_agreements') return { cols: ['Agreement', 'Unit', 'Tenant', 'Start', 'End', 'Status', 'Signed', 'Notice'], rows: (await all(env, 'ag')).sort((a, c) => (a.end || '9').localeCompare(c.end || '9')).map((a) => [a.no, a.unitNo, a.tenantName, a.start, a.end || 'open', a.status, a.signed ? 'Yes' : 'No', a.notice ? 'Leaving ' + a.notice.leave : '']) };
   if (id === 'rt_exits') return { cols: ['Date', 'No', 'Unit', 'Tenant', '#Deposit held', '#Applied to bills', '#Refunded', '#Still owing'], rows: (await all(env, 'rd')).filter((r) => r.day >= from && r.day <= to).sort((a, c) => c.day.localeCompare(a.day)).map((r) => [r.day, r.no, r.unitNo, r.tenantName, r.held, r.applied, r.refund, r.owing]) };
   if (id === 'rt_apps') return { cols: ['Ref', 'Received', 'Name', 'Phone', 'Unit or type', 'Move in', 'Source', 'Status'], rows: (await all(env, 'ap')).sort((a, c) => c.at - a.at).map((a) => [a.ref, new Date(a.at).toISOString().slice(0, 10), a.name, a.phone, a.unitType || '', a.moveIn, a.src, a.status]) };

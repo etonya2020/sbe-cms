@@ -1957,7 +1957,7 @@ TEN = 'acme';
   // edition: only the small-business functions are offered
   env.EDITION = 'sbe'; r = await api('/api/platform/plans', null, 'own', 'GET'); delete env.EDITION;
   const ids = (r.j.modules || []).map((m) => m.id); ok(ids.includes('chama') && ids.includes('biz') && ids.includes('rental') && ids.includes('accounts'), 'edition offers chama, projects, rental and accounts');
-  ok(!ids.includes('fees') && !ids.includes('hotel') && !ids.includes('market') && !ids.includes('fuel'), 'edition hides school, hotel, supermarket and fuel');
+  ok(!ids.includes('fees') && !ids.includes('fuel') && ids.includes('hotel') && ids.includes('market'), 'edition hides school and fuel, and offers the hotel and shop modules');
   ok(Array.isArray(r.j.plans) && r.j.plans.length > 0, 'edition plans are offered');
   // chama meetings
   r = await cm('mem-add', { data: { name: 'Meeting Guest', idno: '77777777', phone: '0711000077', joined: '2026-09-10', pay: { type: 'mpesa', acc: '0711000077' } } }, 'cmtre'); ok(r.j.ok, 'a member added for the meeting test');
@@ -2081,6 +2081,93 @@ TEN = 'acme';
   r = await cm('dash', {}, 'cmtre'); ok(r.j.waitingPayouts === W1 + 2, 'one payout for each beneficiary');
   r = await cm('report', { id: 'cm_exits', from: '2000-01-01', to: '2099-12-31' }, 'cmtre'); ok(r.j.rows.some((x) => x[3] === 'transferred' && /Heir Hank/.test(x[6])) && r.j.rows.some((x) => x[3] === 'deceased' && /Mary Ed 60%/.test(x[6])), 'exits and transfers report');
   r = await cm('mem-act', { what: 'exit', mem: ED, reason: 'Again', kind: 'left' }, 'cmtre'); ok(r.s === 400, 'a member cannot leave twice');
+
+  // ---- wallets, loans paid into a wallet, standing orders, tellers ----
+  {
+    r = await db('dev', { op: 'batchSet', items: [['staff/cm5', { id: 'cm5', role: 'employee', name: 'Teller Tess', username: 'cmtel', code: 'CM-005', deptId: 'DX', active: true, rights: ['chamateller'] }]] }); ok(r.j.ok, 'teller staff created');
+    r = await api('/api/auth/activate', { user: 'cmtel', code: 'cm-005', pw: 'secret1cmtel' }, 'cmtel'); ok(r.s === 200, 'teller activates');
+    r = await cm('members', {}, 'cmtre'); const act = r.j.members.filter((m) => m.status === 'active'); const W1 = act[0], W2 = act[1];
+    r = await cm('wallets', {}, 'cmtel'); ok(r.s === 200 && Array.isArray(r.j.members), 'a teller can see wallets');
+    r = await cm('run-month', { month: '2026-09' }, 'cmtel'); ok(r.s === 403, 'a teller cannot run monthly jobs');
+    r = await cm('loan-disburse', { id: 'x' }, 'cmtel'); ok(r.s === 403, 'a teller cannot disburse');
+    r = await cm('wallet-tx', { kind: 'deposit', mem: W1.id, amt: 3000, via: 'mpesa', ref: 'WLT1234567' }, 'cmtre'); ok(r.j.ok, 'M-Pesa deposit into a wallet');
+    r = await cm('wallet-tx', { kind: 'deposit', mem: W1.id, amt: 3000, via: 'mpesa', ref: 'WLT1234567' }, 'cmtre'); ok(r.s === 400, 'the same M-Pesa code is not used twice');
+    r = await cm('wallets', {}, 'cmtre'); ok(r.j.members.find((x) => x.id === W1.id).bal === 3000, 'wallet balance 3000');
+    r = await cm('wallet-tx', { kind: 'transfer', mem: W1.id, to: W2.id, amt: 500 }, 'cmtre'); ok(r.j.ok, 'wallet sent to another member');
+    r = await cm('wallet-tx', { kind: 'transfer', mem: W1.id, to: W2.id, amt: 99999 }, 'cmtre'); ok(r.s === 400, 'cannot send more than the wallet holds');
+    r = await cm('wallets', {}, 'cmtre'); ok(r.j.members.find((x) => x.id === W1.id).bal === 2500 && r.j.members.find((x) => x.id === W2.id).bal === 500, 'balances after transfer');
+    // a loan paid into the wallet
+    r = await cm('loans', {}, 'cmtre'); const busy = new Set(r.j.loans.filter((l) => ['applied', 'assessed', 'approved', 'disbursed'].includes(l.status)).map((l) => l.mem));
+    r = await cm('members', {}, 'cmtre'); const LM = r.j.members.find((m) => m.status === 'active' && !busy.has(m.id) && m.fin.free >= 600 && m.fin.loanDue === 0);
+    ok(!!LM, 'a member with savings and no loan exists for the wallet loan');
+    r = await cm('loan-apply', { mem: LM.id, product: 'normal', amt: 400, months: 3, purpose: 'Wallet test', income: 20000 }, 'cmco1'); ok(r.j.id, 'wallet loan application ' + JSON.stringify(r.j) + JSON.stringify(LM && [LM.fin, LM.name])); const WL = r.j.id;
+    r = await cm('loan-assess', { id: WL, income: 20000 }, 'cmco1'); ok(r.s === 200, 'wallet loan assessed');
+    r = await cm('loan-approve', { id: WL, dec: 'approve' }, 'cmco1'); r = await cm('loan-approve', { id: WL, dec: 'approve' }, 'cmco2'); ok(r.j.status === 'approved', 'wallet loan approved');
+    const cash0 = (await cm('expenses', {}, 'cmtre')).j.pos.total;
+    r = await cm('loan-disburse', { id: WL, to: 'wallet' }, 'cmtre'); ok(r.j.ok && r.j.net > 0, 'loan disbursed into the wallet (' + JSON.stringify(r.j) + ')'); const NET = r.j.net;
+    r = await cm('wallets', {}, 'cmtre'); ok(r.j.members.find((x) => x.id === LM.id).bal === NET + (LM.id === W1.id ? 2500 : LM.id === W2.id ? 500 : 0), 'wallet holds the loan proceeds');
+    ok((await cm('expenses', {}, 'cmtre')).j.pos.total === cash0, 'paying a loan into a wallet does not take cash out of the fund');
+    r = await cm('stmt', { mem: LM.id }, 'cmtre'); ok(r.j.fin.wallet >= NET && r.j.fin.loanPrin > 0, 'statement shows the wallet and the loan');
+    // withdraw from the wallet to M-Pesa through the payout file
+    r = await cm('wallet-tx', { kind: 'withdraw', mem: W1.id, amt: 1000, queue: true, dest: { type: 'bank', bank: 'Equity', name: 'Asha', acc: '0123456789' } }, 'cmtre'); ok(r.j.ok, 'wallet withdrawal queued to a bank account');
+    r = await cm('payouts', {}, 'cmtre'); ok(r.j.payouts.some((x) => x.kind === 'wallet' && x.status === 'pending' && x.to.type === 'bank' && x.to.acc === '0123456789'), 'the payout file shows the bank account');
+    // standing orders
+    const TD = new Date(Date.now() + 3 * 36e5), iso = (d) => d.toISOString().slice(0, 10), S20 = iso(new Date(TD.getTime() - 20 * 864e5)), WDY = (TD.getUTCDay() + 6) % 7;
+    r = await cm('so-save', { data: { mem: W1.id, amt: 200, freq: 'weekly', day: WDY, start: S20, source: 'wallet', dest: { type: 'mpesa', acc: '0722000111', name: 'Landlord' }, note: 'Rent' } }, 'cmtel'); ok(r.s === 403, 'a teller cannot set standing orders');
+    r = await cm('so-save', { data: { mem: W1.id, amt: 200, freq: 'monthly', day: 1, start: '2026-11-01', source: 'wallet', dest: { type: 'mpesa', acc: '123' } } }, 'cmtre'); ok(r.s === 400, 'a bad M-Pesa number is refused');
+    r = await cm('so-save', { data: { mem: W1.id, amt: 200, freq: 'weekly', day: WDY, start: S20, source: 'wallet', dest: { type: 'mpesa', acc: '0722000111', name: 'Landlord' }, note: 'Rent' } }, 'cmtre'); ok(r.j.ok, 'standing order to M-Pesa saved'); const SO1 = r.j.id;
+    r = await cm('so-save', { data: { mem: W1.id, amt: 100, freq: 'weekly', day: WDY, start: S20, source: 'wallet', dest: { type: 'member', mem: W2.id } } }, 'cmtre'); ok(r.j.ok, 'standing order to a member saved');
+    const before = (await cm('wallets', {}, 'cmtre')).j.members.find((x) => x.id === W1.id).bal;
+    r = await cm('so-run', {}, 'cmtre'); ok(r.j.ok && r.j.done >= 2, 'standing orders ran (' + JSON.stringify(r.j) + ')');
+    r = await cm('so-run', {}, 'cmtre'); ok(r.j.done === 0 && r.j.failed === 0, 'running again repeats nothing');
+    r = await cm('so-list', {}, 'cmtre'); ok(r.j.runs.some((x) => x.so === SO1 && x.status === 'done'), 'the run is logged');
+    const after = (await cm('wallets', {}, 'cmtre')).j.members.find((x) => x.id === W1.id).bal; ok(after < before, 'the wallet was debited by the orders (' + before + ' to ' + after + ')');
+    r = await cm('payouts', {}, 'cmtre'); ok(r.j.payouts.some((x) => x.kind === 'standing' && x.status === 'pending' && /722000111/.test(x.to.acc)), 'the M-Pesa standing order is in the payout file');
+    r = await cm('so-act', { id: SO1, what: 'pause' }, 'cmtre'); ok(r.j.ok, 'order paused');
+    r = await cm('report', { id: 'cm_standing', from: '2000-01-01', to: '2099-12-31' }, 'cmtre'); ok(r.j.rows.length >= 2, 'standing orders report');
+    // teller till
+    r = await cm('tl-tx', { kind: 'deposit', mem: W1.id, amt: 100 }, 'cmtel'); ok(r.s === 400, 'no till open: refused');
+    r = await cm('tl-open', { float: 1000 }, 'cmtel'); ok(r.j.ok, 'teller opens a till'); const TL = r.j.id;
+    r = await cm('tl-open', { float: 1000 }, 'cmtel'); ok(r.s === 400, 'only one till at a time');
+    r = await cm('tl-tx', { kind: 'deposit', mem: W2.id, amt: 700, target: 'wallet' }, 'cmtel'); ok(r.j.ok, 'cash into a wallet at the counter');
+    r = await cm('tl-tx', { kind: 'deposit', mem: W2.id, amt: 300, target: 'savings' }, 'cmtel'); ok(r.j.ok && r.j.pay.no, 'cash to savings with a receipt');
+    r = await cm('tl-tx', { kind: 'withdraw', mem: W2.id, amt: 200 }, 'cmtel'); ok(r.j.ok, 'cash paid out from a wallet');
+    r = await cm('tl-tx', { kind: 'withdraw', mem: W2.id, amt: 50000 }, 'cmtel'); ok(r.s === 400, 'cannot pay out more than the wallet holds');
+    r = await cm('tl-state', {}, 'cmtel'); ok(r.j.till.calc.cin === 1000 && r.j.till.calc.cout === 200 && r.j.till.calc.expected === 1800, 'till should hold 1800 (' + JSON.stringify(r.j.till.calc) + ')');
+    r = await cm('tl-close', { counted: 1750 }, 'cmtel'); ok(r.s === 400, 'a difference needs a reason');
+    r = await cm('tl-close', { counted: 1750, note: 'Short change given' }, 'cmtel'); ok(r.j.ok && r.j.variance === -50, 'till closed with a variance of -50');
+    r = await cm('tl-state', {}, 'cmtre'); ok(r.j.tills.some((x) => x.id === TL && x.status === 'closed' && x.variance === -50), 'treasurer sees the closed till');
+    r = await cm('report', { id: 'cm_tills', from: '2000-01-01', to: '2099-12-31' }, 'cmtre'); ok(r.j.rows.some((x) => x[8] === -50), 'tills report shows the variance');
+    r = await cm('report', { id: 'cm_wallets', from: '2000-01-01', to: '2099-12-31' }, 'cmtre'); ok(r.j.rows.length >= 2, 'wallets report');
+  }
+
+  // ---- owners, directors, beneficiaries and private income ploughed in ----
+  {
+    const bz2 = (act, body, who) => api('/api/biz/' + act, body, who), rt2 = (act, body, who) => api('/api/rent/' + act, body, who);
+    await db('dev', { op: 'batchSet', items: [['staff/sh1', { id: 'sh1', role: 'employee', name: 'Owner Olive', username: 'shown', code: 'SH-001', deptId: 'DX', active: true, rights: ['biz', 'rental'] }]] });
+    r = await api('/api/auth/activate', { user: 'shown', code: 'sh-001', pw: 'secret1shown' }, 'shown'); ok(r.s === 200, 'owner staff activates');
+    r = await bz2('seed', {}, 'shown'); r = await bz2('members', {}, 'shown'); const ME2 = (r.j.members[0] || {}).id;
+    r = await bz2('project-save', { data: { name: 'Cyber cafe', kind: 'cyber', status: 'active', start: '2026-01-01', budget: 0, owner: ME2, manager: ME2 } }, 'shown'); const CY = r.j.id; ok(!!CY, 'a cyber cafe project can be started');
+    r = await bz2('project-save', { data: { name: 'M-Pesa agency', kind: 'mpesa', status: 'active', start: '2026-01-01', budget: 0, owner: ME2, manager: ME2 } }, 'shown'); ok(!!r.j.id, 'an M-Pesa agency project can be started');
+    r = await bz2('sh-save', { data: { name: 'Olive Owner', role: 'owner', share: 60, scope: CY } }, 'cmtre'); ok(r.s === 403, 'a chama treasurer cannot keep the owners register');
+    r = await bz2('sh-save', { data: { name: 'Olive Owner', role: 'owner', share: 60, scope: CY } }, 'shown'); ok(r.j.ok, 'owner added'); const O1 = r.j.id;
+    r = await bz2('sh-save', { data: { name: 'Dan Director', role: 'director', share: 50, scope: CY } }, 'shown'); ok(r.s === 400, 'shares cannot pass 100%');
+    r = await bz2('sh-save', { data: { name: 'Dan Director', role: 'director', share: 40, scope: CY } }, 'shown'); ok(r.j.ok, 'director added with 40%'); const D1 = r.j.id;
+    r = await bz2('sh-save', { data: { name: 'Landlord Lee', role: 'landlord', share: 70, fee: 10, scope: 'rental' } }, 'shown'); ok(r.j.ok, 'rental owner added'); 
+    r = await bz2('sh-save', { data: { name: 'Baby Beneficiary', role: 'beneficiary', share: 30, scope: 'rental' } }, 'shown'); ok(r.j.ok, 'rental beneficiary added');
+    const TD2 = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+    r = await bz2('entry-add', { proj: CY, kind: 'capin', sh: O1, source: 'Salary or employment', amt: 50000, via: 'bank', date: TD2 }, 'shown'); ok(r.j.ok, 'owner private income put into the project');
+    r = await bz2('entry-add', { proj: CY, kind: 'income', sh: O1, cat: 'in_otherincome', amt: 100, via: 'cash' }, 'shown'); ok(r.s === 400, 'only capital, loans and drawings link to an owner');
+    r = await bz2('entry-add', { proj: CY, kind: 'loanin', sh: D1, source: 'Personal savings', amt: 20000, via: 'bank', date: TD2 }, 'shown'); ok(r.j.ok, 'director loan recorded');
+    r = await bz2('entry-add', { proj: CY, kind: 'draw', sh: O1, amt: 5000, via: 'bank', date: TD2 }, 'shown'); ok(r.j.ok, 'owner drawing recorded');
+    r = await bz2('entry-add', { proj: CY, kind: 'income', cat: ((await bz2('cfg', {}, 'shown')).j.cats.find((c) => /printing/i.test(c.name)) || {}).id, amt: 10000, via: 'cash', date: TD2 }, 'shown'); ok(r.j.ok, 'cyber cafe income category exists (' + JSON.stringify(r.j) + ')');
+    r = await bz2('sh-list', {}, 'shown'); const po = r.j.people.find((x) => x.id === O1), pd = r.j.people.find((x) => x.id === D1);
+    ok(po.capin === 50000 && po.draw === 5000, 'owner capital and drawings tracked'); ok(pd.owedToThem === 20000, 'director loan owed to them'); ok(po.pshare === 6000 && pd.pshare === 4000, 'profit shared 60/40 (' + po.pshare + '/' + pd.pshare + ')');
+    r = await bz2('sh-statement', { id: O1 }, 'shown'); ok(r.j.entries.length === 2 && r.j.person.net === 1000, 'owner statement');
+    r = await bz2('report', { id: 'bz_stake', from: '2000-01-01', to: '2099-12-31' }, 'shown'); ok(r.j.rows.length >= 4, 'owners report');
+    r = await rt2('report', { id: 'rt_owners', from: '2000-01-01', to: '2099-12-31' }, 'shown'); ok(r.s === 200 && r.j.rows.length === 2, 'rental owners report lists the rental owners (' + r.s + ')');
+    r = await bz2('sh-list', {}, 'cmpla'); ok(r.s === 403, 'a user without rights cannot see the register');
+  }
   TEN = T0;
 }
 

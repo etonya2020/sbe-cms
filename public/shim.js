@@ -26,12 +26,12 @@
     if (/^#[0-9a-f]{6}$/i.test(b.gold || '')) css += '--gold:' + b.gold + ';';
     var s = document.getElementById('brandcss'); if (!s) { s = document.createElement('style'); s.id = 'brandcss'; document.head.appendChild(s); } s.textContent = css ? ':root{' + css + '}' : '';
     if (window.stkApplyBrand) window.stkApplyBrand();
-    if (t.name) { var vm = document.querySelector('meta[name=app-version]'); document.title = t.name + ' attendance' + (vm ? ' V' + vm.content : ''); }
+    if (t.name) { var vm = document.querySelector('meta[name=app-version]'); document.title = t.name + (vm ? ' V' + vm.content : ''); }
   }
   var tenantReady = null;
   function loadTenant() {
     return fetch('/api/tenant', { credentials: 'same-origin' }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (x) {
-      if (!x.ok) { notice('Organisation not found', TENANT ? 'There is no organisation called &ldquo;' + TENANT.replace(/[^a-z0-9-]/g, '') + '&rdquo; here. Check the address you were given.' : 'Open the address your organisation gave you. It looks like <b>' + location.origin + '/c/your-organisation/</b>'); return new Promise(function () {}); }
+      if (!x.ok) { notice('Organisation not found', TENANT ? 'There is no organisation called &ldquo;' + TENANT.replace(/[^a-z0-9-]/g, '') + '&rdquo; here. Check the address you were given.' : 'Open the address your organisation gave you. It looks like <b>' + location.origin + '/c/your-organisation/</b><br><br><b>Are you the owner?</b> Your system is working. Open the <a href="/platform/" style="color:#0B2A5B;font-weight:700">owner panel</a>, add your first organisation, then open the address it shows (ending <b>/c/</b> and the short name you chose).'); return new Promise(function () {}); }
       if (x.j.status !== 'active') { notice('Access paused', 'Access for ' + String(x.j.name).replace(/[<>&]/g, '') + ' is paused' + (x.j.status === 'expired' ? ' because the subscription has ended' : '') + '. Please contact your provider.'); return new Promise(function () {}); }
       brandIt(x.j); return x.j;
     }).catch(function () { return {}; });
