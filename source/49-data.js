@@ -228,8 +228,8 @@ async function dcPlan(ds,grid,opt){
 function dcCounts(P){var c={new:0,update:0,skip:0,error:0};P.items.forEach(function(i){c[i.st]++});return c}
 /* ---------- the page ---------- */
 function vData(){
-  var tabs=[['im','Import'],['ex','Export']],tab=ui.tab.dc;if(!tabs.some(function(t){return t[0]===tab}))tab='im';
-  return head('Data centre','Import lists to feed the system, or export them for Excel and analysis',opsTabs('dc',tabs,tab))+(tab==='ex'?dcExportTab():dcImportTab());
+  var tabs=[['im','Import'],['ex','Export']];if(level()>=3&&SRV)tabs.push(['bk','Backup and fresh start']);var tab=ui.tab.dc;if(!tabs.some(function(t){return t[0]===tab}))tab='im';
+  return head('Data centre','Import lists to feed the system, or export them for Excel and analysis',opsTabs('dc',tabs,tab))+(tab==='bk'?dcBackupTab():tab==='ex'?dcExportTab():dcImportTab());
 }
 function dcExportTab(){
   var rows=dcSets('ex').map(function(d){var n=d[0]==='classes'||d[0]==='feeentries'?dcTable(d[0]).rows.length:dcRows(d[0]).length;
