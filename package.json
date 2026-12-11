@@ -1,6 +1,6 @@
 {
   "name": "sbe-cms",
-  "version": "1.4.1",
+  "version": "1.6.0",
   "private": true,
   "description": "Small Business Enterprise and Chama Management System: chama, rental, projects and household accounts, casual-worker attendance, petty cash, procurement, assets and integrated accounts on Cloudflare Workers + D1.",
   "type": "module",

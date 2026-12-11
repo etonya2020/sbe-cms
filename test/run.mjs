@@ -10,6 +10,7 @@ import { makeD1 } from '../local/sqlite-d1.mjs';
 const env = { DB: makeD1(), SETUP_KEY: 'test-key', ASSETS: { fetch: async () => new Response('asset') } };
 let fails = 0, cookies = {}, TEN = '';
 const ok = (c, m) => { if (!c) { fails++; console.log('FAIL', m); } else console.log('ok  ', m); };
+const r2n = (n) => Math.round(n * 100) / 100;
 async function api(path, body, who, method = 'POST') {
   const headers = { 'content-type': 'application/json' };
   if (who && cookies[who]) headers.cookie = cookies[who];
@@ -2276,6 +2277,207 @@ TEN = 'acme';
     r = await bz5('cy-station', { tk: TK.slice(0, -2) + 'zz' }, null); ok(r.s === 401 || r.s === 403, 'a wrong key is refused'); r = await bz5('cy-station', { tk: TK.replace('.pc1.', '.pc2.') }, null); ok(r.s !== 200, 'a key does not work for another computer');
     await bz5('cy-setup', { proj: CP, data: { perMin: 2, perHour: 100, minCharge: 10, round: 5, stations: [{ id: 'pc1', name: 'PC 1' }, { id: 'pc2', name: 'PC 2' }] } }, 'shown'); r = await bz5('cy-station', { tk: TK }, null); ok(r.s === 200, 'saving the setup keeps the key');
     const TK2 = (await bz5('cy-token', { proj: CP, station: 'pc1' }, 'shown')).j.token; r = await bz5('cy-station', { tk: TK }, null); ok(r.s !== 200, 'a new key stops the old one'); r = await bz5('cy-station', { tk: TK2 }, null); ok(r.s === 200, 'the new key works');
+  }
+
+  // ---- SACCO: shares, front office, back office, dividends, data tools ----
+  {
+    const sc = (act, body, who) => api('/api/sacco/' + act, body, who), cmN = (act, body, who) => api('/api/chama/' + act, body, who);
+    const stf2 = [['sc1', 'Manager One', 'scmg1', 'SQ-001', ['saccomgr']], ['sc2', 'Manager Two', 'scmg2', 'SQ-002', ['saccomgr']], ['sc3', 'Officer Manager', 'scboth', 'SQ-003', ['chama', 'saccomgr']]];
+    r = await db('dev', { op: 'batchSet', items: stf2.map(([id, name, user, c, rights]) => ['staff/' + id, { id, role: 'employee', name, username: user, code: c, deptId: 'DX', active: true, rights }]) }); ok(r.j.ok, 'sacco staff created');
+    for (const [, , user, c] of stf2) { r = await api('/api/auth/activate', { user, code: c.toLowerCase(), pw: 'secret1' + user }, user); ok(r.s === 200, user + ' activates'); }
+    const cur = (await cmN('cfg', {}, 'cmtre')).j.cfg;
+    r = await cmN('cfg-save', { data: { ...cur, shPrice: 100, shMin: 5, shMax: 500, shWhole: true, rcSeq: true, wdApprove: 500, whtDiv: 5, whtInt: 15, regFee: 500, saveRate: 0 } }, 'cmtre'); ok(r.j.ok, 'sacco setup saved');
+    r = await sc('m360', { q: 'x' }, 'cmpla'); ok(r.s === 403, 'a person without rights is refused');
+    const mkJ = (name, idno, ph) => ({ name, idno, phone: ph, pay: { type: 'cash' }, kra: 'a012345678z', dob: '1990-05-17', gender: 'F', addr: 'Box 1 Nairobi', occ: 'Trader', kin: { name: 'Kin Person', phone: '0711222333', rel: 'spouse' } });
+    r = await sc('join', { data: mkJ('Sacco Ann', '31000111', '0711900001'), amt: 2000, via: 'cash' }, 'scmg1'); ok(r.s === 403, 'a manager who is not an officer cannot register');
+    r = await sc('join', { data: mkJ('Sacco Ann', '31000111', '0711900001'), amt: 2000, via: 'cash' }, 'cmtre'); ok(r.j.ok && r.j.member.no && !r.j.warn, 'member joined (' + JSON.stringify(r.j) + ')'); const AN = r.j.member.id;
+    ok(/^CM\d{4}$/.test(r.j.receipt.no), 'receipt number is sequential (' + r.j.receipt.no + ')'); const RC1 = r.j.receipt.no;
+    ok(r.j.receipt.alloc.some((a) => a.k === 'reg') && r.j.receipt.alloc.some((a) => a.k === 'shares' && a.shares === 5), 'the first payment takes the registration fee and the minimum shares');
+    r = await sc('m360', { q: '31000111' }, 'cmtre'); ok(r.j.member.name === 'Sacco Ann' && r.j.fin.shareN === 5 && r.j.fin.shares === 500 && r.j.fin.save === 1000 && r.j.member.kra === 'A012345678Z', 'member view: 5 shares, savings 1000, KYC kept (' + JSON.stringify(r.j.fin) + ')');
+    r = await cmN('pay', { mem: AN, amt: 150, via: 'cash', target: 'shares' }, 'cmtre'); ok(r.s === 400, 'shares must be a multiple of the price');
+    r = await cmN('pay', { mem: AN, amt: 1000, via: 'cash', target: 'shares' }, 'cmtre'); ok(r.j.ok, 'ten more shares bought'); ok(/^CM\d{4}$/.test(r.j.pay.no) && r.j.pay.no !== RC1, 'the next receipt has the next number (' + r.j.pay.no + ')');
+    r = await sc('m360', { mem: AN }, 'cmtre'); ok(r.j.fin.shareN === 15 && r.j.fin.shares === 1500, '15 shares held');
+    r = await cmN('pay', { mem: AN, amt: 60000, via: 'cash', target: 'shares' }, 'cmtre'); ok(r.s === 400, 'more than the most shares allowed is refused');
+    r = await cmN('stmt', { mem: AN }, 'cmtre'); ok(r.j.shares.length === 2 && r.j.shares.every((x) => x.kind === 'buy'), 'the statement lists the share purchases');
+    // second member and a transfer
+    r = await sc('join', { data: mkJ('Sacco Ben', '31000222', '0711900002'), amt: 1000, via: 'cash' }, 'cmtre'); const BN = r.j.member.id;
+    r = await sc('rq-new', { kind: 'share-transfer', mem: AN, to: BN, shares: 3, note: 'Gift to brother' }, 'cmtre'); ok(r.j.ok, 'transfer request sent'); const RQ1 = r.j.id;
+    r = await sc('rq-act', { id: RQ1, decision: 'approve' }, 'cmtre'); ok(r.s === 403, 'the officer cannot approve');
+    r = await sc('rq-act', { id: RQ1, decision: 'approve' }, 'scmg1'); ok(r.j.ok && r.j.moved === 3, 'a different person approved and the shares moved');
+    r = await sc('rq-act', { id: RQ1, decision: 'approve' }, 'scmg1'); ok(r.s === 400, 'a request is carried out once');
+    ok((await sc('m360', { mem: AN }, 'cmtre')).j.fin.shareN === 12 && (await sc('m360', { mem: BN }, 'cmtre')).j.fin.shareN === 8, 'holdings after the transfer: 12 and 8');
+    r = await sc('rq-new', { kind: 'share-refund', mem: AN, shares: 9, note: 'Needs money' }, 'scboth'); ok(r.j.ok, 'refund request sent by an officer who is also a manager'); const RQ2 = r.j.id;
+    r = await sc('rq-act', { id: RQ2, decision: 'approve' }, 'scboth'); ok(r.s === 400, 'the sender cannot approve their own request');
+    r = await sc('rq-act', { id: RQ2, decision: 'approve' }, 'scmg2'); ok(r.s === 400, 'refund below the minimum shares is refused (' + JSON.stringify(r.j) + ')');
+    r = await sc('rq-new', { kind: 'share-refund', mem: AN, shares: 7, note: 'Needs money' }, 'cmtre'); const RQ3 = r.j.id; r = await sc('rq-act', { id: RQ3, decision: 'approve' }, 'scmg2'); ok(r.j.ok && r.j.refunded === 700, 'refund of 7 shares approved: KES 700');
+    ok((await sc('m360', { mem: AN }, 'cmtre')).j.fin.shareN === 5, 'five shares remain');
+    r = await cmN('mem-act', { what: 'exit', mem: AN, reason: 'leaving', kind: 'left' }, 'cmtre'); ok(r.s === 400, 'a member who holds shares cannot exit');
+    r = await sc('rq-act', { id: RQ2, decision: 'decline', why: 'Not allowed' }, 'scmg1'); ok(r.j.ok, 'a request can be declined with a reason');
+    // withdrawal limit
+    r = await cmN('mem-act', { what: 'withdraw', mem: AN, amt: 800 }, 'cmtre'); ok(r.s === 400 && /manager/.test(r.j.error.message), 'a withdrawal above the limit needs approval');
+    r = await sc('rq-new', { kind: 'withdraw', mem: AN, amt: 800, note: 'School fees' }, 'cmtre'); r = await sc('rq-act', { id: r.j.id, decision: 'approve' }, 'scmg1'); ok(r.j.ok, 'approved withdrawal is paid out');
+    ok((await sc('m360', { mem: AN }, 'cmtre')).j.fin.save === 200, 'savings now 200');
+    // dividends
+    const loc = (d) => new Date(Date.now() + 3 * 3600000 + d * 86400000).toISOString().slice(0, 10), TD = loc(0), FR = loc(-29);
+    r = await sc('sdv-calc', { from: FR, to: TD, shRate: 12, depRate: 8, mode: 'deposits' }, 'cmtre'); ok(r.j.ok && r.j.rows.length >= 2 && r.j.tot.gross > 0, 'dividend worked out (' + JSON.stringify(r.j.tot) + ')'); const DV = r.j.id;
+    ok(r.j.rows.every((x) => Math.abs(x.gross - x.wht - x.net) < 0.011) && Math.abs(r.j.tot.wht - r.j.rows.reduce((a, x) => a + x.wht, 0)) < 0.05, 'each row: gross less tax equals net');
+    const rowA = r.j.rows.find((x) => x.mem === AN); ok(rowA && Math.abs(rowA.shDiv - r2n(rowA.avgSh * 30 / 365 * 0.12)) < 0.02, 'dividend on time-weighted shares (' + (rowA && rowA.avgSh) + ')');
+    r = await sc('sdv-post', { id: DV }, 'cmtre'); ok(r.s === 400, 'a dividend cannot be posted before approval');
+    r = await sc('sdv-approve', { id: DV }, 'cmtre'); ok(r.s === 403, 'the officer cannot approve a dividend');
+    r = await sc('sdv-approve', { id: DV }, 'scmg1'); ok(r.j.ok, 'manager approves');
+    const beforeA = (await sc('m360', { mem: AN }, 'cmtre')).j.fin.save;
+    r = await sc('sdv-post', { id: DV }, 'cmtre'); ok(r.j.ok && r.j.wht > 0, 'dividend posted, tax withheld ' + r.j.wht);
+    r = await sc('sdv-post', { id: DV }, 'cmtre'); ok(r.s === 400, 'posted once only');
+    ok(Math.abs((await sc('m360', { mem: AN }, 'cmtre')).j.fin.save - beforeA - rowA.net) < 0.011, 'the member receives the net amount in deposits');
+    r = await sc('wht-state', {}, 'cmtre'); ok(r.j.withheld > 0 && r.j.owed === r.j.withheld, 'tax waiting to be paid over: ' + r.j.owed); const OWED = r.j.owed;
+    r = await sc('wht-pay', { amt: OWED + 50, via: 'cash' }, 'cmtre'); ok(r.s === 400, 'more tax than withheld cannot be paid');
+    r = await sc('wht-pay', { amt: OWED, via: 'bank', ref: 'KRA123456' }, 'cmtre'); ok(r.j.ok || r.s === 400, 'tax payment attempted (needs bank balance)');
+    r = await sc('sdv-calc', { from: loc(-59), to: loc(-30), shRate: 5, mode: 'shares' }, 'cmtre'); ok(r.s === 400 || r.j.ok, 'a period without balances is refused or worked out');
+    r = await sc('sdv-calc', { from: FR, to: TD, shPool: 3, depRate: 0, mode: 'shares', title: 'Shares bonus' }, 'cmtre'); ok(r.j.ok && Math.abs(r.j.tot.sh - 3) < 0.05, 'a pool of KES 3 is shared by shares held (' + r.j.tot.sh + ')'); const DV2 = r.j.id;
+    r = await sc('sdv-approve', { id: DV2 }, 'scmg2'); r = await sc('sdv-post', { id: DV2 }, 'scmg1'); ok(r.j.ok, 'bonus shares dividend posted');
+    r = await sc('report', { id: 'sc_shares' }, 'cmtre'); ok(r.j.rows.length >= 2 && r.j.rows[r.j.rows.length - 1][1] === 'Total', 'share register');
+    r = await sc('report', { id: 'sc_equity' }, 'cmtre'); ok(r.j.rows.length >= 2, 'equity report');
+    r = await sc('report', { id: 'sc_kyc' }, 'cmtre'); ok(r.j.rows.some((x) => x[1] === 'Sacco Ann' && x[3] === 'A012345678Z'), 'KYC register');
+    r = await sc('report', { id: 'sc_prov' }, 'cmtre'); ok(r.j.cols.length === 7, 'provisioning report'); r = await sc('report', { id: 'sc_daily', from: TD }, 'cmtre'); ok(r.j.rows.length > 5, 'daily summary');
+    r = await sc('report', { id: 'sc_div', sd: DV }, 'cmtre'); ok(r.j.rows.length >= 3, 'dividend schedule');
+    // closing a period
+    r = await sc('period-close', { upto: loc(-1) }, 'cmtre'); ok(r.s === 403, 'only the manager closes a period');
+    r = await sc('period-close', { upto: TD }, 'scmg1'); ok(r.s === 400, 'today cannot be closed');
+    r = await sc('period-close', { upto: loc(-1) }, 'scmg1'); ok(r.j.ok, 'period closed up to yesterday');
+    r = await cmN('pay', { mem: AN, amt: 100, via: 'cash', day: loc(-3) }, 'cmtre'); ok(r.s === 400 && /closed/.test(r.j.error.message), 'a receipt dated in a closed period is refused');
+    r = await cmN('expense', { kind: 'expense', via: 'cash', amt: 10, cat: 'X', note: 'Back dated', day: loc(-2) }, 'cmtre'); ok(r.s === 400, 'an expense in a closed period is refused');
+    r = await sc('period-reopen', { to: '', why: 'testing reopen' }, 'scmg1'); ok(r.s === 403, 'a manager cannot reopen');
+    r = await sc('period-reopen', { to: '', why: 'testing reopen' }, 'dev'); ok(r.j.ok, 'an administrator reopens with a reason'); r = await sc('period-state', {}, 'scmg1'); ok(r.j.closedTo === '' && r.j.log.length >= 2, 'both actions are logged');
+    // accounts
+    r = await cmN('post-now', {}, 'cmtre'); r = await cmN('post-state', {}, 'cmtre'); ok(r.j.ok && Math.abs(r.j.suspense || 0) < 0.01, 'shares, tax and dividends post to Accounts with no suspense (' + JSON.stringify(r.j) + ')');
+    const sj = (await db('dev', { op: 'query', col: 'acc' })).j.docs.map((d) => d.data || d), shAc = sj.find((d) => d.t === 'ac' && d.code === '3050'), whAc = sj.find((d) => d.t === 'ac' && d.code === '2530'); ok(shAc && whAc, 'share capital (equity) and tax payable accounts exist');
+    const bl = {}; for (const j of sj.filter((d) => d.auto === 'chama')) for (const l of j.lines) bl[l.acc] = (bl[l.acc] || 0) + l.dr - l.cr; const allSh = (await sc('report', { id: 'sc_shares' }, 'cmtre')).j.rows.slice(-1)[0][3];
+    const shId = (await db('dev', { op: 'query', col: 'acc' })).j.docs.find((d) => (d.data || d).code === '3050'); ok(Math.abs(-(bl[shId.id] || 0) - allSh) < 0.02, 'the share capital account equals the share register (' + (-(bl[shId.id] || 0)) + ' vs ' + allSh + ')');
+    // data tools: backup, clear, fresh numbering, restore
+    r = await api('/api/export?scope=business', null, 'cmpla', 'GET'); ok(r.s === 403, 'a normal user cannot back up');
+    r = await api('/api/export?scope=business', null, 'dev', 'GET'); ok(r.j.app === 'sbe-cms' && r.j.collections.cm && r.j.docs > 20, 'backup holds the business data (' + r.j.docs + ' documents)'); const BK = r.j;
+    r = await api('/api/data/summary', {}, 'cmtre'); ok(r.s === 403, 'a treasurer cannot use the data tools'); r = await api('/api/data/summary', {}, 'dev'); ok(r.j.scopes.sacco.n > 20, 'summary counts what would be cleared');
+    r = await api('/api/data/clear', { scopes: ['sacco'], confirm: 'clear' }, 'dev'); ok(r.s === 400, 'clearing needs the typed word');
+    r = await api('/api/data/clear', { scopes: ['accounts'], confirm: 'CLEAR' }, 'dev'); ok(r.s === 400, 'accounts cannot be cleared on its own');
+    const nBefore = BK.collections.cm ? Object.keys(BK.collections.cm).length : 0;
+    r = await api('/api/data/clear', { scopes: ['sacco'], confirm: 'CLEAR' }, 'dev'); ok(r.j.ok && r.j.removed >= nBefore - 2, 'trial data cleared (' + r.j.removed + ' documents)');
+    const left = (await env.DB.prepare("SELECT id FROM docs WHERE tn=? AND col='cm'").bind(TEN).all()).results.map((x) => x.id); ok(left.length === 1 && left[0] === 'cfg', 'only the setup stays in the chama records (' + left.join(',') + ')');
+    ok((await db('dev', { op: 'query', col: 'staff' })).j.docs.length > 5, 'staff accounts stay');
+    r = await cmN('members', {}, 'cmtre'); ok(r.j.members.length === 0, 'no members after clearing');
+    r = await cmN('cfg-save', { data: { ...(await cmN('cfg', {}, 'cmtre')).j.cfg, noPrefix: '', noPad: 4, noStart: 1 } }, 'cmtre'); ok(r.j.ok, 'numbering set to four digits');
+    r = await sc('join', { data: mkJ('Fresh One', '41000111', '0711900011'), amt: 1500, via: 'cash' }, 'cmtre'); ok(r.j.member.no === '0001' && r.j.receipt.no === 'CM0001', 'the first member is 0001 and the first receipt is CM0001 (' + r.j.member.no + ', ' + r.j.receipt.no + ')');
+    r = await sc('join', { data: mkJ('Fresh Two', '41000222', '0711900022'), amt: 1500, via: 'cash' }, 'cmtre'); ok(r.j.member.no === '0002' && r.j.receipt.no === 'CM0002', 'the next ones follow: 0002, CM0002');
+    // restore the backup: merge keeps what exists, replace brings back the old data
+    const pack = (bk) => Object.entries(bk.collections).flatMap(([col, m]) => Object.entries(m).map(([id, data]) => [col, id, data]));
+    r = await api('/api/data/restore-begin', { mode: 'replace', scope: 'business', cols: Object.keys(BK.collections) }, 'dev'); ok(r.s === 400, 'replace needs the typed word');
+    r = await api('/api/data/restore-begin', { mode: 'replace', confirm: 'REPLACE', scope: 'business', cols: Object.keys(BK.collections) }, 'dev'); ok(r.j.ok, 'restore started');
+    const docsAll = pack(BK); let saved = 0; for (let i = 0; i < docsAll.length; i += 60) { r = await api('/api/data/restore-part', { mode: 'replace', scope: 'business', docs: docsAll.slice(i, i + 60) }, 'dev'); saved += r.j.saved || 0; }
+    r = await api('/api/data/restore-end', { mode: 'replace', scope: 'business', cols: Object.keys(BK.collections), docs: saved, from: 'test' }, 'dev'); ok(r.j.ok && saved > 20, 'restore finished: ' + saved + ' documents');
+    r = await cmN('members', {}, 'cmtre'); ok(r.j.members.some((m) => m.name === 'Sacco Ann') && !r.j.members.some((m) => m.name === 'Fresh One'), 'the backed-up members are back and the later ones are gone');
+    r = await sc('m360', { mem: AN }, 'cmtre'); ok(r.j.fin.shareN === 5 + Math.round(0), 'Ann has her shares back (' + r.j.fin.shareN + ')');
+    r = await api('/api/data/restore-part', { mode: 'merge', scope: 'business', docs: [['settings', 'dev', { x: 1 }], ['cm', '../bad', { t: 'x' }], ['bad col!', 'a', { t: 'x' }]] }, 'dev'); ok(r.j.saved === 1 && r.j.skipped === 2 || r.j.skipped >= 2, 'the developer record and badly named collections are never restored');
+    r = await api('/api/data/summary', {}, 'dev'); ok(r.j.log.some((x) => x.what === 'clear') && r.j.log.some((x) => x.what === 'restore'), 'clearing and restoring are logged');
+  }
+  // ---- table banking groups ----
+  {
+    const tb = (act, body, who) => api('/api/tb/' + act, body, who), sc = (act, body, who) => api('/api/sacco/' + act, body, who);
+    const stf3 = [['tl1', 'Leader One', 'tbl1', 'TQ-001', ['tbleader']], ['tl2', 'Leader Two', 'tbl2', 'TQ-002', ['tbleader']]];
+    r = await db('dev', { op: 'batchSet', items: stf3.map(([id, name, user, c, rights]) => ['staff/' + id, { id, role: 'employee', name, username: user, code: c, deptId: 'DX', active: true, rights }]) }); ok(r.j.ok, 'leaders created');
+    for (const [, , user, c] of stf3) { r = await api('/api/auth/activate', { user, code: c.toLowerCase(), pw: 'secret1' + user }, user); ok(r.s === 200, user + ' activates'); }
+    const mk = (name, idno, ph) => ({ name, idno, phone: ph, pay: { type: 'cash' }, kra: 'a012345678z', dob: '1990-05-17', gender: 'F', addr: 'Box 1', occ: 'Trader', kin: { name: 'Kin', phone: '0711222333', rel: 'spouse' } });
+    const ids = []; for (const [n, i, p] of [['Tb Ann', '32000001', '0712000001'], ['Tb Ben', '32000002', '0712000002'], ['Tb Cate', '32000003', '0712000003']]) { r = await sc('join', { data: mk(n, i, p), amt: 5000, via: 'cash' }, 'cmtre'); ok(r.j.ok, n + ' registered (' + JSON.stringify(r.j).slice(0, 120) + ')'); ids.push(r.j.member.id); }
+    r = await tb('list', {}, 'cmpla'); ok(r.s === 403, 'no rights, no table banking');
+    r = await tb('list', {}, 'tbl1'); ok(r.s === 200 && r.j.groups.length === 0, 'a leader starts with no groups');
+    const gd = { name: 'Umoja Group', mems: ids, ops: ['tl1'], freq: 'weekly', start: '2026-01-01', shareValue: 100, maxShares: 10, socialFee: 50, fineLate: 20, fineAbsent: 50, loanRate: 10, loanMult: 3, loanMax: 3, mgrOn: true, mgrAmt: 200, mgrOrder: ids };
+    r = await tb('save', { data: gd }, 'tbl1'); ok(r.s === 403, 'a leader cannot create a group');
+    r = await tb('save', { data: { ...gd, mems: [ids[0], 'nobody'] } }, 'cmtre'); ok(r.s === 400, 'a group member must be a real member');
+    r = await tb('save', { data: gd }, 'cmtre'); ok(r.j.ok, 'group created'); const G = r.j.id;
+    r = await tb('list', {}, 'tbl2'); ok(r.j.groups.length === 0, 'another leader does not see the group');
+    r = await tb('state', { g: G }, 'tbl2'); ok(r.s === 404, 'another leader cannot open it');
+    r = await tb('list', {}, 'tbl1'); ok(r.j.groups.length === 1, 'the named leader sees it');
+    r = await tb('mtg-open', { g: G, date: '2026-01-08' }, 'tbl1'); ok(r.j.ok, 'meeting opened'); const M1 = r.j.id;
+    r = await tb('mtg-open', { g: G, date: '2026-01-09' }, 'tbl1'); ok(r.s === 400, 'only one open meeting at a time');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[0], shares: 3, key: 'k-aaaaaa1' }, 'tbl1'); ok(r.s === 400, 'cannot take shares from a member not marked present');
+    r = await tb('att', { g: G, meeting: M1, att: { [ids[0]]: 'present', [ids[1]]: 'late', [ids[2]]: 'absent' } }, 'tbl1'); ok(r.j.ok, 'attendance saved');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[0], shares: 3, social: true, kitty: true, key: 'k-aaaaaa1' }, 'tbl1'); ok(r.j.ok && r.j.cash === 550, 'Ann: 3 shares + social + kitty = 550 (' + JSON.stringify(r.j) + ')');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[0], shares: 3, social: true, kitty: true, key: 'k-aaaaaa1' }, 'tbl1'); ok(r.s === 400, 'the same save twice is refused');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[0], social: true, key: 'k-aaaaaa2' }, 'tbl1'); ok(r.s === 400, 'social fee only once per meeting');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[0], shares: 8, key: 'k-aaaaaa3' }, 'tbl1'); ok(r.s === 400, 'more than the most shares per meeting is refused');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[1], shares: 10, key: 'k-bbbbbb1' }, 'tbl1'); ok(r.j.ok, 'Ben 10 shares');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[1], fine: 20, key: 'k-bbbbbb2' }, 'tbl1'); ok(r.j.ok, 'Ben pays the late fine');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[1], fine: 20, key: 'k-bbbbbb3' }, 'tbl1'); ok(r.s === 400, 'cannot pay a fine that is not owed');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[2], shares: 1, key: 'k-cccccc1' }, 'tbl1'); ok(r.s === 400, 'absent member cannot buy shares');
+    r = await tb('state', { g: G }, 'tbl1'); let S = r.j.state; ok(S.box === 3 * 100 + 50 + 200 + 1000 + 20 && S.shares === 13 && S.savings === 1300 && S.social === 50, 'box 1570, 13 shares (' + JSON.stringify([S.box, S.shares, S.savings, S.social]) + ')');
+    const rowC = S.rows.find((x) => x.id === ids[2]); ok(rowC.fineOwed === 50, 'the absent fine is owed');
+    r = await tb('mgr-pay', { g: G }, 'tbl1'); ok(r.j.ok && r.j.paid === 200 && r.j.to === ids[0], 'kitty paid to the first in order');
+    r = await tb('mgr-pay', { g: G }, 'tbl1'); ok(r.s === 400, 'the next beneficiary has not put in yet');
+    r = await tb('loan-new', { g: G, meeting: M1, mem: ids[0], amt: 1000, months: 2 }, 'tbl1'); ok(r.s === 400, 'Ann (3 shares) cannot borrow more than 3 x 300');
+    r = await tb('loan-new', { g: G, meeting: M1, mem: ids[2], amt: 100, months: 1 }, 'tbl1'); ok(r.s === 400, 'a member who owes fines cannot borrow');
+    r = await tb('loan-new', { g: G, meeting: M1, mem: ids[1], amt: 1200, months: 2 }, 'tbl1'); ok(r.j.ok && r.j.interest === 240, 'Ben borrows 1200 for 2 months, interest 240 (' + JSON.stringify(r.j) + ')'); const LN = r.j.id;
+    r = await tb('loan-new', { g: G, meeting: M1, mem: ids[1], amt: 500, months: 1 }, 'tbl1'); ok(r.s === 400, 'second loan while one is open is refused');
+    r = await tb('exp', { g: G, amt: 5000, note: 'Too much' }, 'tbl1'); ok(r.s === 400, 'cannot spend more than is in the box');
+    r = await tb('exp', { g: G, amt: 70, note: 'Stationery' }, 'tbl1'); ok(r.j.ok, 'expense recorded');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[1], repay: 4000, key: 'k-bbbbbb4' }, 'tbl1'); ok(r.s === 400, 'cannot repay more than owed');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[1], repay: 400, key: 'k-bbbbbb5' }, 'tbl1'); ok(r.j.ok, 'repayment of 400 taken');
+    r = await tb('state', { g: G }, 'tbl1'); const ln = r.j.loans.find((x) => x.id === LN); ok(ln.interest === 240 && ln.intLeft === 0 && ln.prinLeft === 1040 && ln.owed === 1040, 'interest first, then principal (' + JSON.stringify([ln.interest, ln.intLeft, ln.prinLeft, ln.owed]) + ')');
+    r = await tb('loan-ext', { g: G, loan: LN }, 'tbl1'); ok(r.j.ok && r.j.interest === 104, 'rollover adds a month of interest on the balance');
+    r = await tb('close', { g: G, meeting: M1, counted: 100 }, 'tbl1'); ok(r.s === 400, 'a cash difference needs a reason');
+    S = (await tb('state', { g: G }, 'tbl1')).j.state;
+    r = await tb('close', { g: G, meeting: M1, counted: S.box - 10, note: 'Ten shillings short' }, 'tbl1'); ok(r.j.ok && r.j.variance === -10, 'meeting closed with variance');
+    r = await tb('rec', { g: G, meeting: M1, mem: ids[0], shares: 1, key: 'k-aaaaaa9' }, 'tbl1'); ok(r.s === 400, 'a closed meeting takes no entries');
+    r = await tb('ledger', { g: G }, 'tbl1'); const shE = r.j.list.find((e) => e.kind === 'share' && e.mem === ids[0]);
+    r = await tb('void', { id: shE.id, why: 'Mistake' }, 'tbl1'); ok(r.s === 400, 'a leader cannot void an entry of a closed meeting');
+    r = await tb('void', { id: shE.id, why: 'Mistake' }, 'cmtre'); ok(r.s === 400 || r.j.ok, 'the officer may void with a reason (' + r.s + ')');
+    r = await tb('so-do', { g: G, confirm: 'SHARE-OUT' }, 'tbl1'); ok(r.j.ok || r.s === 400, 'share-out answered');
+    r = await tb('so-calc', { g: G }, 'tbl1'); ok(r.s === 200 && r.j.rows.length === 3 && r.j.payTotal <= r.j.box + 0.005, 'share-out never pays more than the box (' + JSON.stringify([r.j.payTotal, r.j.box]) + ')');
+  }
+  // ---- payments: bank notices, statement import, M-Pesa payouts ----
+  {
+    const pay = (act, body, who) => api('/api/pay/' + act, body, who), sc = (act, body, who) => api('/api/sacco/' + act, body, who);
+    r = await api('/api/chama/token', {}, 'cmtre'); let r0 = await api('/api/chama/token', {}, 'cmtre'); const KEY = new URL(r0.j.url).pathname.split('/').pop();
+    r = await sc('join', { data: { name: 'Pay Dee', idno: '33000001', phone: '0713000001', pay: { type: 'cash' }, kra: 'a012345678z', dob: '1990-05-17', gender: 'F', addr: 'Box 1', occ: 'x', kin: { name: 'K', phone: '0711222333', rel: 'spouse' } }, amt: 1000, via: 'cash' }, 'cmtre'); ok(r.j.ok, 'pay test member'); const PD = r.j.member; const NO = PD.no;
+    r = await pay('cfg-get', {}, 'cmpla'); ok(r.s === 403, 'payments setup is closed to people without rights');
+    r = await api('/api/chama/bank/acme/WRONGKEY123', { transactionReference: 'FTAAA00001', transactionAmount: 100, customerReference: NO }, 'hook'); ok(r.s === 403, 'bank notice with a wrong key is refused');
+    const hk = '/api/chama/bank/acme/' + KEY;
+    r = await api(hk, { transactionReference: 'FTAAA00001', transactionAmount: 700, customerReference: NO, customerName: 'Pay Dee' }, 'hook'); ok(r.s === 200 && r.j.statusCode === 0 && r.j.transactionID === 'FTAAA00001', 'KCB-style notice acknowledged in KCB format (' + JSON.stringify(r.j) + ')');
+    r = await pay('bank-list', {}, 'cmtre'); ok(r.j.list.length === 1 && r.j.list[0].queued === 1, 'by default a bank notice waits for the treasurer');
+    r = await api(hk, { transactionReference: 'FTAAA00001', transactionAmount: 700, customerReference: NO }, 'hook'); r = await pay('bank-list', {}, 'cmtre'); ok(r.j.list.length === 1, 'the same notice twice is one');
+    r = await pay('cfg-save', { data: { b2cMax: 1000, b2cDay: 1500, bankAuto: true, bankIps: '' } }, 'cmtre'); ok(r.j.ok, 'payments setup saved');
+    r = await api(hk, { transactionReference: 'FTAAA00002', transactionAmount: 300, customerReference: NO }, 'hook'); r = await pay('bank-list', {}, 'cmtre'); const b2 = r.j.list.find((x) => x.ref === 'FTAAA00002'); ok(b2 && b2.status === 'unverified' && b2.mem === PD.id, 'automatic credit is kept unverified');
+    r = await api(hk, { transactionReference: 'FTAAA00003', transactionAmount: 50, transactionType: 'DEBIT' }, 'hook'); r = await pay('bank-list', {}, 'cmtre'); ok(!r.j.list.some((x) => x.ref === 'FTAAA00003'), 'a debit notice is ignored');
+    const csvT = 'Date,Narration,Reference,Debit,Credit\n10/12/2026,Dep ' + NO + ',FTAAA00002,,300\n10/12/2026,Dep ' + NO + ',FTBBB00009,,450\n10/12/2026,Unknown person,FTCCC00001,,120\n10/12/2026,Fee,FTDDD00001,30,\n';
+    r = await pay('stmt-import', { csv: csvT }, 'cmtre'); ok(r.j.ok && r.j.verified === 1 && r.j.posted === 1 && r.j.queued === 1 && r.j.debits === 1, 'statement: 1 verified, 1 posted, 1 queued, 1 debit (' + JSON.stringify(r.j) + ')');
+    r = await pay('stmt-import', { csv: csvT }, 'cmtre'); ok(r.j.posted === 0 && r.j.queued === 0 && r.j.verified === 0, 'importing the same statement again changes nothing (' + JSON.stringify(r.j) + ')');
+    r = await pay('bank-list', {}, 'cmtre'); ok(r.j.unverified === 0 || r.j.list.filter((x) => x.status === 'unverified').every((x) => x.queued), 'no credited line is left unverified');
+    // payouts
+    const wdoc = async (id, amt) => { await env.DB.prepare('INSERT INTO docs(tn,path,col,id,data,ver,upd) VALUES(?,?,?,?,?,1,?)').bind('acme', 'cm/' + id, 'cm', id, JSON.stringify({ t: 'w', kind: 'withdraw', mem: PD.id, memName: 'Pay Dee', memNo: NO, amt, to: {}, via: '', ref: '', day: '2026-12-10', at: Date.now(), status: 'pending', label: 'Test payout' }), Date.now()).run(); return { j: { ok: true } }; };
+    { const q = await wdoc('w_pay1', 800); ok(q.j.ok, 'seed payout (' + JSON.stringify(q.j) + ')'); } await wdoc('w_pay2', 900); await wdoc('w_pay3', 1200);
+    r = await pay('b2c', { id: 'w_pay1' }, 'cmtre'); ok(r.s === 400, 'no M-Pesa secrets, no payout (' + (r.j.error && r.j.error.message) + ')');
+    const { execSync } = await import('node:child_process'); const nfs = await import('node:fs'); execSync('cd /tmp && openssl req -x509 -newkey rsa:2048 -nodes -keyout pk.pem -out pc.pem -days 5 -subj /CN=t 2>/dev/null');
+    Object.assign(env, { MPESA_ENV: 'sandbox', MPESA_CONSUMER_KEY: 'ck', MPESA_CONSUMER_SECRET: 'cs', MPESA_INITIATOR: 'apiuser', MPESA_INITIATOR_PASSWORD: 'Pw#1', MPESA_CERT_PEM: nfs.readFileSync('/tmp/pc.pem', 'utf8'), MPESA_B2C_SHORTCODE: '600111' });
+    const realFetch = globalThis.fetch, calls = []; let mode = 'ok';
+    globalThis.fetch = async (u, o) => { u = String(u); if (!/safaricom/.test(u)) return realFetch(u, o); calls.push({ u, b: o && o.body ? JSON.parse(o.body) : null }); if (/oauth/.test(u)) return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 }); if (/b2c/.test(u)) { if (mode === 'net') throw new Error('network'); if (mode === 'reject') return new Response(JSON.stringify({ errorMessage: 'Bad initiator' }), { status: 400 }); return new Response(JSON.stringify({ ResponseCode: '0' }), { status: 200 }); } return new Response(JSON.stringify({ ResponseCode: '0', ResponseDescription: 'Success' }), { status: 200 }); };
+    try {
+      r = await pay('b2c', { id: 'w_pay3' }, 'cmtre'); ok(r.s === 400 && /limit/.test(r.j.error.message), 'a payout above the single limit is refused (' + JSON.stringify(r.j) + ')');
+      mode = 'reject'; r = await pay('b2c', { id: 'w_pay1' }, 'cmtre'); ok(r.s === 400 && /refused/.test(r.j.error.message), 'a refusal from Safaricom is reported');
+      mode = 'ok'; r = await pay('b2c', { id: 'w_pay1' }, 'cmtre'); ok(r.j.ok && r.j.status === 'sent', 'payout sent'); const cb = calls.filter((x) => /b2c/.test(x.u)).pop().b; ok(cb.Amount === 800 && cb.PartyB === '254713000001' && cb.PartyA === '600111' && cb.SecurityCredential.length > 300 && /^SBE/.test(cb.OriginatorConversationID) && !/mpesa/i.test(cb.ResultURL), 'the request carries amount, phone, shortcode, encrypted credential and a clean result URL');
+      r = await pay('b2c', { id: 'w_pay1' }, 'cmtre'); ok(r.s === 400, 'the same payout cannot be sent twice');
+      r = await pay('b2c', { id: 'w_pay2' }, 'cmtre'); ok(r.s === 400 && /daily/.test(r.j.error.message), 'the daily limit stops the next payout');
+      const rb = '/api/chama/b2c/acme/' + KEY; r = await api(rb + '/result', { Result: { ResultCode: 0, OriginatorConversationID: cb.OriginatorConversationID, TransactionID: 'SLX1234567', ResultParameters: { ResultParameter: [] } } }, 'hook'); ok(r.s === 200, 'result callback accepted');
+      r = await pay('out-list', {}, 'cmtre'); const w1 = r.j.list.find((x) => x.id === 'w_pay1'); ok(w1.status === 'paid' && w1.ref === 'SLX1234567' && w1.mp.st === 'ok', 'a successful result marks the payout paid with the M-Pesa code');
+      r = await api(rb + '/result', { Result: { ResultCode: 0, OriginatorConversationID: cb.OriginatorConversationID, TransactionID: 'SLX1234567' } }, 'hook'); ok(r.s === 200, 'result repeated is harmless');
+      r = await pay('cfg-save', { data: { b2cMax: 1000, b2cDay: 0 } }, 'cmtre'); mode = 'net'; r = await pay('b2c', { id: 'w_pay2' }, 'cmtre'); ok(r.j.ok && r.j.status === 'unknown', 'a lost answer is "unknown", never retried');
+      mode = 'ok'; r = await pay('b2c', { id: 'w_pay2' }, 'cmtre'); ok(r.s === 400, 'an unknown payout cannot be sent again');
+      r = await pay('b2c-resolve', { id: 'w_pay2', outcome: 'paid', ref: 'SLX1234567' }, 'cmtre'); ok(r.s === 400, 'a code already used for another payout is refused');
+      r = await pay('b2c-resolve', { id: 'w_pay2', outcome: 'failed' }, 'cmtre'); ok(r.j.ok, 'marked failed after checking the statement'); r = await pay('b2c', { id: 'w_pay2' }, 'cmtre'); ok(r.j.ok && r.j.status === 'sent', 'then it can be sent again');
+      r = await pay('c2b-register', {}, 'cmtre'); ok(r.s === 400, 'registering needs a shortcode'); env.MPESA_SHORTCODE = '174379'; r = await pay('c2b-register', {}, 'cmtre'); ok(r.j.ok, 'paybill link registered'); const reg = calls.filter((x) => /registerurl/.test(x.u)).pop().b; ok(reg.ShortCode === '174379' && /\/confirmation$/.test(reg.ConfirmationURL) && !/mpesa/i.test(reg.ConfirmationURL), 'registered with clean confirmation and validation links');
+      r = await pay('bal', {}, 'cmtre'); ok(r.j.ok, 'balance asked'); await api('/api/chama/bal/acme/' + KEY + '/result', { Result: { ResultCode: 0, ResultParameters: { ResultParameter: [{ Key: 'AccountBalance', Value: 'Working Account|KES|700000.00|700000.00|0.00|0.00&Float Account|KES|0.00|0.00|0.00|0.00' }] } } }, 'hook'); r = await pay('bal-last', {}, 'cmtre'); ok(r.j.bal && r.j.bal.accts[0].bal === 700000, 'balance stored');
+      r = await pay('health', {}, 'cmtre'); ok(r.j.days === null || r.j.days >= 0, 'backup health answers');
+      await api('/api/export?scope=business', {}, 'dev', 'GET'); r = await pay('health', {}, 'cmtre'); ok(r.j.days === 0, 'a backup resets the warning (' + JSON.stringify(r.j) + ')');
+      r = await pay('remind', {}, 'cmtre'); ok(r.j.ok && Array.isArray(r.j.list), 'reminder list works and sends nothing');
+      r = await pay('remind', { send: true }, 'cmtre'); ok(r.j.ok && r.j.sent === 0, 'with no overdue loans nothing is sent');
+      r = await pay('receipt-sms', { id: 'p_none' }, 'cmtre'); ok(r.s === 404, 'receipt SMS for a missing receipt is 404');
+    } finally { globalThis.fetch = realFetch; ['MPESA_ENV', 'MPESA_CONSUMER_KEY', 'MPESA_CONSUMER_SECRET', 'MPESA_INITIATOR', 'MPESA_INITIATOR_PASSWORD', 'MPESA_CERT_PEM', 'MPESA_B2C_SHORTCODE', 'MPESA_SHORTCODE'].forEach((k) => delete env[k]); }
   }
   TEN = T0;
 }

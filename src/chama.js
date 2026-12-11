@@ -11,6 +11,7 @@
 //  - nothing is deleted: reversed payments and waived fines stay on record
 import { J, fail, hasRight, hasMod, needMod, getDoc, putStmt, bump, rnd } from './lib.js';
 import { localDate } from './kiosk-logic.js';
+import { saccoReport } from './sacco.js';
 import { r2, periodsIn, schedule, standing, addMonths, monthOf, daysBetween, loanLimit, aging, totals, METHODS } from './chcalc.js';
 
 const bad = (m) => fail('invalid_argument', m);
@@ -31,10 +32,16 @@ const phone = (p) => { let d = String(p || '').replace(/\D/g, ''); if (/^0[17]\d
 const VIAS = ['cash', 'mpesa', 'bank', 'cheque'];
 
 /* ---------- settings ---------- */
-export const DEF = { regFee: 0, contrib: 0, freq: 'monthly', weekday: 6, dailyDays: 'mon-sat', dueDay: 5, grace: 5, penFlat: 0, penPct: 0, saveRate: 0, spRate: 0, loanMult: 3, maxGuar: 5, secPct: 70, coverReq: true, approvals: 2, loanPen: 0, procFee: 0, insPct: 0, advRate: 10, advMaxPct: 50, allowWithdraw: true, minKeep: 0, minMonths: 0, start: '', shortcode: '', accountHelp: 'Use your member number as the account number', c2bToken: '',
+export const SAC = { noPrefix: 'M', noPad: 3, noStart: 1, rcSeq: false, rcPrefix: 'CM', rcStart: 1, shPrice: 0, shMin: 0, shMax: 0, shWhole: true, shInCover: false, shTransferFee: 0, wdApprove: 0, closedTo: '', whtDiv: 5, whtInt: 15, prov: [1, 5, 25, 50, 100], sacco: false };
+export const DEF = { ...SAC, regFee: 0, contrib: 0, freq: 'monthly', weekday: 6, dailyDays: 'mon-sat', dueDay: 5, grace: 5, penFlat: 0, penPct: 0, saveRate: 0, spRate: 0, loanMult: 3, maxGuar: 5, secPct: 70, coverReq: true, approvals: 2, loanPen: 0, procFee: 0, insPct: 0, advRate: 10, advMaxPct: 50, allowWithdraw: true, minKeep: 0, minMonths: 0, start: '', shortcode: '', accountHelp: 'Use your member number as the account number', c2bToken: '',
   products: [{ id: 'normal', name: 'Normal loan', rate: 12, method: 'reducing', maxMonths: 36, mult: 3 }, { id: 'emerg', name: 'Emergency loan', rate: 10, method: 'reducing', maxMonths: 6, mult: 1 }, { id: 'dev', name: 'Development loan', rate: 14, method: 'reducing', maxMonths: 60, mult: 4 }] };
 const cfgOf = async (env) => ({ ...DEF, ...((await getDoc(env, 'cm/cfg')) || {}) });
 function cfgClean(d, old) {
+  const base = cfgClean0(d, old), n = (v, lo, hi, def) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : def; }, o = old || {}, g = (k) => (d[k] === undefined ? (o[k] === undefined ? SAC[k] : o[k]) : d[k]);
+  const pv = Array.isArray(d.prov) ? d.prov : o.prov || SAC.prov;
+  return { ...base, noPrefix: str(g('noPrefix'), 6).replace(/[^A-Za-z0-9-]/g, ''), noPad: Math.floor(n(g('noPad'), 1, 8, 3)), noStart: Math.floor(n(g('noStart'), 1, 99999999, 1)), rcSeq: g('rcSeq') === true, rcPrefix: str(g('rcPrefix'), 6).replace(/[^A-Za-z0-9-]/g, '') || 'CM', rcStart: Math.floor(n(g('rcStart'), 1, 99999999, 1)), shPrice: n(g('shPrice'), 0, 1e7, 0), shMin: n(g('shMin'), 0, 1e6, 0), shMax: n(g('shMax'), 0, 1e7, 0), shWhole: g('shWhole') !== false, shInCover: g('shInCover') === true, shTransferFee: n(g('shTransferFee'), 0, 1e6, 0), wdApprove: n(g('wdApprove'), 0, 1e9, 0), closedTo: o.closedTo || '', whtDiv: n(g('whtDiv'), 0, 50, 5), whtInt: n(g('whtInt'), 0, 50, 15), prov: [0, 1, 2, 3, 4].map((i) => n(pv[i], 0, 100, SAC.prov[i])), sacco: g('sacco') === true };
+}
+function cfgClean0(d, old) {
   const n = (v, lo, hi, def) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : def; };
   const prods = (Array.isArray(d.products) ? d.products : []).slice(0, 12).map((p, i) => ({ id: str(p.id, 20) || 'p' + i, name: str(p.name, 40), rate: n(p.rate, 0, 120, 12), method: METHODS[p.method] ? p.method : 'reducing', maxMonths: Math.floor(n(p.maxMonths, 1, 360, 12)), mult: n(p.mult, 0, 20, 3) })).filter((p) => p.name.length >= 2);
   if (!prods.length) bad('Keep at least one loan type.');
@@ -45,8 +52,8 @@ function cfgClean(d, old) {
 const all = (env, t) => rows(env, "SELECT id,data FROM docs WHERE tn=? AND col='cm' AND json_extract(data,'$.t')=? LIMIT 50000", t);
 const live = (x) => x.status !== 'void';
 async function load(env) {
-  const [mem, sv, due, ch, loans, lr, sa, pay, w, x] = await Promise.all(['m', 'sv', 'cd', 'ch', 'l', 'lr', 'sa', 'p', 'w', 'x'].map((t) => all(env, t)));
-  const c = { mem, sv: sv.filter(live), due, ch: ch.filter((q) => q.status === 'ok'), chAll: ch, loans, lr: lr.filter(live), sa, pay, w: w.filter(live), x: x.filter(live), by: {} };
+  const [mem, sv, due, ch, loans, lr, sa, pay, w, x, shl] = await Promise.all(['m', 'sv', 'cd', 'ch', 'l', 'lr', 'sa', 'p', 'w', 'x', 'shl'].map((t) => all(env, t)));
+  const c = { mem, shl: shl.filter(live), sv: sv.filter(live), due, ch: ch.filter((q) => q.status === 'ok'), chAll: ch, loans, lr: lr.filter(live), sa, pay, w: w.filter(live), x: x.filter(live), by: {} };
   mem.forEach((m) => (c.by[m.id] = m)); return c;
 }
 const bal = (c, mem, acct, upto) => r2(c.sv.filter((s) => s.mem === mem && s.acct === (acct || 'main') && (!upto || s.day <= upto)).reduce((a, s) => a + s.amt, 0));
@@ -63,12 +70,16 @@ function finOf(c, m, asat, cfg) {
   const regOwed = m.regWaived ? 0 : r2(Math.max(0, cfg.regFee - (m.regPaid || 0)));
   const ls = c.loans.filter((l) => l.mem === m.id && isOpen(l)).map((l) => ({ l, s: loanStand(c, l, asat, cfg) }));
   const loanBal = r2(ls.reduce((a, x) => a + x.s.balance, 0)), prin = r2(ls.reduce((a, x) => a + x.s.prinLeft, 0)), loanDue = r2(ls.reduce((a, x) => a + x.s.dueNow, 0));
-  const locks = locksOf(c, m.id), free = r2(Math.max(0, save - prin - locks - cfg.minKeep));
-  return { save, wallet, special, contribOwed, contribLate, lateMonths: lateDues.length, chOwed, regOwed, loanBal, loanPrin: prin, loanDue, locks, free, months: dues.length };
+  const locks = locksOf(c, m.id), free = r2(Math.max(0, save - prin - locks - cfg.minKeep)), shares = r2(c.shl.filter((q) => q.mem === m.id).reduce((a, q) => a + q.amt, 0)), shareN = r2(c.shl.filter((q) => q.mem === m.id).reduce((a, q) => a + q.shares, 0)), shortN = cfg.shMin > 0 ? r2(Math.max(0, cfg.shMin - shareN)) : 0;
+  return { shares, shareN, shortN, save, wallet, special, contribOwed, contribLate, lateMonths: lateDues.length, chOwed, regOwed, loanBal, loanPrin: prin, loanDue, locks, free, months: dues.length };
 }
 
 /* ---------- members ---------- */
 function memClean(d, old, cfg) {
+  const o = memClean0(d, old, cfg), g = (k, n) => (d[k] === undefined ? (old ? old[k] : '') || '' : str(d[k], n));
+  return { ...o, kra: g('kra', 20).toUpperCase(), dob: DAY.test(String(d.dob === undefined ? (old || {}).dob : d.dob)) ? (d.dob === undefined ? old.dob : d.dob) : '', gender: ['', 'F', 'M', 'O'].includes(d.gender === undefined ? (old || {}).gender || '' : d.gender) ? (d.gender === undefined ? (old || {}).gender || '' : d.gender) : '', addr: g('addr', 120), occ: g('occ', 60), empl: g('empl', 80) };
+}
+function memClean0(d, old, cfg) {
   const name = str(d.name, 80); if (name.length < 3) bad('Type the member’s full name.');
   const idno = str(d.idno, 20); if (idno.length < 5) bad('Type the ID or passport number.');
   const ph = phone(d.phone); if (d.phone && !ph) bad('The phone number is not valid. Use 07xx xxx xxx or 01xx xxx xxx.');
@@ -85,12 +96,12 @@ async function addMembers(env, list, w, cfg) {
   need(isOfficer(w), 'Only the treasurer registers members.');
   const c = await load(env), day = await today(env); if (!list.length) bad('No members to add.'); if (list.length > 300) bad('Add up to 300 members at a time.');
   const ids = new Set(c.mem.filter((m) => m.status !== 'exited').map((m) => m.idno.toLowerCase())), phs = new Set(c.mem.filter((m) => m.status !== 'exited' && m.phone).map((m) => m.phone));
-  const sq = (await get(env, 'sq')) || { n: 0 }; let n = sq.n || 0; const stm = [], made = [];
+  const sq = (await get(env, 'sq')) || { n: 0 }; let n = Math.max(sq.n || 0, Math.floor(cfg.noStart || 1) - 1); const stm = [], made = [];
   for (const d of list) {
     const o = memClean({ ...d, joined: d.joined || day }, null, cfg);
     if (ids.has(o.idno.toLowerCase())) bad(o.name + ': a member with this ID number already exists.'); ids.add(o.idno.toLowerCase());
     if (o.phone && phs.has(o.phone)) bad(o.name + ': this phone number belongs to another member.'); if (o.phone) phs.add(o.phone);
-    n++; const id = 'm_' + rnd(5); o.no = 'M' + String(n).padStart(3, '0'); o.created = Date.now(); o.by = nameOf(w);
+    n++; const id = 'm_' + rnd(5); o.no = (cfg.noPrefix == null ? 'M' : cfg.noPrefix) + String(n).padStart(cfg.noPad || 3, '0'); o.created = Date.now(); o.by = nameOf(w);
     stm.push(insStmt(env, 'mn_' + n, { t: 'mn' }), insStmt(env, id, o)); made.push({ id, no: o.no, name: o.name });
   }
   stm.push(put(env, 'sq', { t: 'sq', n }), bump(env, 'cm'));
@@ -104,16 +115,21 @@ function waterfall(c, cfg, m, amt, target, asat, day, pid) {
   const take = (x) => { const t = r2(Math.min(left, x)); left = r2(left - t); return t; };
   const lrAdd = (l, t) => { const id = 'lr_' + rnd(6), d = { t: 'lr', loan: l.id, mem: m.id, day, amt: t, pid }; inserts.push([id, d]); c.lr.push({ id, ...d }); const s = loanStand(c, l, asat, cfg); if (s.balance <= 0.004) { l.status = 'cleared'; l.cleared = day; puts.push(['l', l]); } al.push({ k: 'loan', id: l.id, amt: t, lr: id, label: l.no }); };
   const svAdd = (acct, t, kind, month, id2, label) => { const id = 'sv_' + rnd(6), d = { t: 'sv', mem: m.id, acct, day, amt: t, kind, month: month || '', pid }; inserts.push([id, d]); c.sv.push({ id, ...d }); return id; };
+  const shN = () => r2(c.shl.filter((q) => q.mem === m.id).reduce((a, q) => a + q.shares, 0));
+  const shBuy = (maxAmt) => { const pr = cfg.shPrice; if (!(pr > 0)) return 0; let cnt = cfg.shWhole !== false ? Math.floor(maxAmt / pr + 1e-9) : r2(maxAmt / pr); if (cfg.shMax > 0) cnt = Math.min(cnt, Math.max(0, cfg.shMax - shN())); if (!(cnt > 0)) return 0; const cost = r2(cnt * pr), t = take(cost), id = 'shl_' + rnd(6), d = { t: 'shl', mem: m.id, day, kind: 'buy', shares: cnt, amt: t, price: pr, pid, status: 'ok' }; inserts.push([id, d]); c.shl.push({ id, ...d }); al.push({ k: 'shares', amt: t, shl: id, shares: cnt, label: 'Share capital (' + cnt + ' shares)' }); return t; };
   const loans = c.loans.filter((l) => l.mem === m.id && isOpen(l));
   const target0 = String(target || 'auto');
   if (target0 === 'auto') {
     for (const q of c.ch.filter((q) => q.mem === m.id && q.amt - q.paid > 0.004).sort((a, b) => a.day.localeCompare(b.day))) { if (left <= 0) break; const t = take(q.amt - q.paid); if (t > 0) { q.paid = r2(q.paid + t); puts.push(['ch', q]); al.push({ k: 'charge', id: q.id, amt: t, label: q.kind + ': ' + q.why }); } }
     if (left > 0 && !m.regWaived) { const owe = r2(Math.max(0, cfg.regFee - (m.regPaid || 0))), t = take(owe); if (t > 0) { m.regPaid = r2((m.regPaid || 0) + t); puts.push(['m', m]); al.push({ k: 'reg', amt: t, label: 'Registration fee' }); } }
     for (const l of loans) { if (left <= 0) break; const s = loanStand(c, l, asat, cfg), t = take(s.dueToDate); if (t > 0) lrAdd(l, t); }
+    if (left > 0 && cfg.shMin > 0 && cfg.shPrice > 0) { const lack = r2(Math.max(0, cfg.shMin - shN()) * cfg.shPrice); if (lack > 0) shBuy(Math.min(left, lack)); }
     for (const d of c.due.filter((d) => d.mem === m.id && d.amt - d.paid > 0.004).sort((a, b) => a.month.localeCompare(b.month))) { if (left <= 0) break; const t = take(d.amt - d.paid); if (t > 0) { d.paid = r2(d.paid + t); puts.push(['cd', d]); al.push({ k: 'due', id: d.id, amt: t, sv: svAdd('main', t, 'contrib', d.month), label: 'Contribution ' + d.month }); } }
   } else if (target0.startsWith('loan:')) {
     const l = loans.find((x) => x.id === target0.slice(5)); if (!l) bad('That loan is not open for repayment.');
     const s = loanStand(c, l, asat, cfg), t = take(s.balance); if (t > 0) lrAdd(l, t);
+  } else if (target0 === 'shares') {
+    if (!(cfg.shPrice > 0)) bad('Set the price of one share in Setup first.'); if (cfg.shMax > 0 && shN() + Math.floor(left / cfg.shPrice + 1e-9) > cfg.shMax) bad('The most shares a member may hold is ' + cfg.shMax + '; this member holds ' + shN() + '.'); if (!shBuy(left)) bad('The amount is less than the price of one share (KES ' + cfg.shPrice + '), or the member is at the most shares allowed.');
   } else if (target0 === 'wallet') {
     const t = take(left); al.push({ k: 'wallet', amt: t, sv: svAdd('wallet', t, 'deposit'), label: 'Wallet' });
   } else if (target0.startsWith('sa:')) {
@@ -121,18 +137,19 @@ function waterfall(c, cfg, m, amt, target, asat, day, pid) {
     const t = take(left); al.push({ k: 'special', id: a.id, amt: t, sv: svAdd(a.id, t, 'deposit'), label: a.name });
   }
   if (left > 0 && (target0 === 'auto' || target0 === 'savings')) { const t = take(left); al.push({ k: 'save', amt: t, sv: svAdd('main', t, 'deposit'), label: 'Savings' }); }
-  if (left > 0.004) bad('That is more than the member owes on this loan. Keep ' + left + ' for savings instead.');
+  if (left > 0.004) bad(target0 === 'shares' ? 'The amount must be a multiple of the share price (KES ' + cfg.shPrice + '). Keep ' + left + ' for savings instead.' : 'That is more than the member owes on this loan. Keep ' + left + ' for savings instead.');
   return { al, puts, inserts };
 }
 async function receive(env, c, cfg, o, w) {
   const m = c.by[o.mem]; if (!m || m.t !== 'm') fail('not_found', 'Member not found.'); if (m.status === 'exited') bad('This member has left the group.');
-  const amt = money(o.amt), asat = await today(env), day = DAY.test(String(o.day || '')) ? o.day : asat; if (day > asat) bad('The date cannot be in the future.');
+  const amt = money(o.amt), asat = await today(env), day = DAY.test(String(o.day || '')) ? o.day : asat; if (day > asat) bad('The date cannot be in the future.'); if (cfg.closedTo && day <= cfg.closedTo) bad('That date is in a closed period (up to ' + cfg.closedTo + '). Use today’s date.');
   const via = VIAS.includes(o.via) ? o.via : 'cash', ref = str(o.ref, 40).toUpperCase().replace(/\s+/g, '');
   if (via !== 'cash' && ref.length < 6) bad('Type the ' + (via === 'mpesa' ? 'M-Pesa code' : 'reference') + ' (at least 6 characters).');
   const pid = 'p_' + rnd(6), { al, puts, inserts } = waterfall(c, cfg, m, amt, o.target, asat, day, pid);
-  const n = c.pay.filter((p) => p.mem === m.id).length + 1, no = 'CM' + rnd(4).toUpperCase();
+  const n = c.pay.filter((p) => p.mem === m.id).length + 1; let no = 'CM' + rnd(4).toUpperCase(), seqStm = [];
+  if (cfg.rcSeq) { const rc = (await get(env, 'rcn')) || { n: 0 }, seq = Math.max(rc.n || 0, Math.floor(cfg.rcStart || 1) - 1) + 1; no = (cfg.rcPrefix || 'CM') + String(seq).padStart(4, '0'); seqStm = [insStmt(env, 'rcm_' + seq, { t: 'rcm' }), put(env, 'rcn', { t: 'rcn', n: seq })]; }
   const pay = { t: 'p', mem: m.id, memNo: m.no, memName: m.name, day, at: Date.now(), amt, via, ref, no, alloc: al, status: 'ok', by: w.id || '', byName: o.byName || nameOf(w), src: o.src || 'officer', note: str(o.note, 120), till: o.till || '' };
-  const stm = [insStmt(env, 'pq_' + m.id + '_' + n, { t: 'pq' })];
+  const stm = [insStmt(env, 'pq_' + m.id + '_' + n, { t: 'pq' }), ...seqStm];
   if (ref) stm.push(insStmt(env, 'rf_' + via + '_' + ref, { t: 'rf', p: pid }));
   stm.push(insStmt(env, pid, pay)); inserts.forEach(([id, d]) => stm.push(insStmt(env, id, d)));
   const seen = new Set(); puts.reverse().forEach(([, d]) => { if (!seen.has(d.id)) { seen.add(d.id); stm.push(put(env, d.id, d)); } });
@@ -144,7 +161,8 @@ async function voidPay(env, b, w) {
   need(isOfficer(w), 'Only the treasurer reverses a payment.');
   const p = await get(env, str(b.id, 40)); if (!p || p.t !== 'p') fail('not_found', 'Payment not found.'); if (p.status === 'void') bad('Already reversed.');
   const why = str(b.reason, 160); if (why.length < 3) bad('Write the reason.');
-  const cfg = await cfgOf(env), c = await load(env), asat = await today(env), m = c.by[p.mem], stm = [];
+  const cfg = await cfgOf(env), c = await load(env), asat = await today(env), m = c.by[p.mem], stm = []; if (cfg.closedTo && p.day <= cfg.closedTo) bad('That payment is in a closed period (up to ' + cfg.closedTo + '). The manager must reopen the period, or record a correction today.');
+  for (const a of p.alloc) if (a.k === 'shares' && finOf(c, m, asat, cfg).shareN < a.shares - 0.004) bad('The member has already moved or refunded the shares from this payment.');
   for (const a of p.alloc) if (a.k === 'wallet' && bal(c, m.id, 'wallet') < a.amt - 0.004) bad('The member has already spent the wallet money from this payment.');
   let svBack = 0; for (const a of p.alloc) if (a.sv && a.k !== 'wallet') { const s = c.sv.find((x) => x.id === a.sv); if (s) svBack = r2(svBack + s.amt); }
   if (svBack > 0 && finOf(c, m, asat, cfg).free < svBack - 0.004) bad('The savings from this payment are already tied up (a guarantee, a loan or a withdrawal). Reverse those first.');
@@ -155,6 +173,7 @@ async function voidPay(env, b, w) {
     else if (a.k === 'loan') { const l = await get(env, a.id); if (l.status === 'cleared') stm.push(put(env, l.id, { ...l, status: 'disbursed', cleared: '' })); }
     if (a.lr) { const r = await get(env, a.lr); if (r) stm.push(put(env, r.id, { ...r, status: 'void' })); }
     if (a.sv) { const s = await get(env, a.sv); if (s) stm.push(put(env, s.id, { ...s, status: 'void' })); }
+    if (a.shl) { const s = await get(env, a.shl); if (s) stm.push(put(env, s.id, { ...s, status: 'void' })); }
   }
   if (p.alloc.some((a) => a.k === 'reg')) stm.push(put(env, m.id, m));
   stm.push(put(env, p.id, { ...p, status: 'void', voidBy: nameOf(w), voidAt: Date.now(), voidWhy: why }));
@@ -211,7 +230,7 @@ const loanNo = async (env) => { const sq = (await get(env, 'lq')) || { n: 0 }; r
 function assess(c, cfg, l, m, asat, income) {
   const prod = l.kind === 'advance' ? { mult: 1, rate: cfg.advRate * 12, method: 'flat' } : cfg.products.find((p) => p.id === l.product) || cfg.products[0];
   const f = finOf(c, m, asat, cfg), mult = l.kind === 'advance' ? cfg.advMaxPct / 100 : prod.mult, owed = f.loanPrin;
-  const lim = loanLimit({ savings: f.save, mult, owed }), dues = c.due.filter((d) => d.mem === m.id && d.due <= asat), late = dues.filter((d) => d.paid < d.amt - 0.004 && daysBetween(dueDate(d, cfg), asat) > cfg.grace).length, paidFull = dues.filter((d) => d.paid >= d.amt - 0.004).length;
+  const lim = loanLimit({ savings: f.save + (cfg.shInCover ? f.shares : 0), mult, owed }), dues = c.due.filter((d) => d.mem === m.id && d.due <= asat), late = dues.filter((d) => d.paid < d.amt - 0.004 && daysBetween(dueDate(d, cfg), asat) > cfg.grace).length, paidFull = dues.filter((d) => d.paid >= d.amt - 0.004).length;
   const rows = schedule({ principal: l.amt, months: l.months, rate: prod.rate, method: prod.method }), inst = rows.length ? Math.max(...rows.map((r) => r.pay)) : 0;
   const guar = r2((l.guarantors || []).filter((g) => g.status === 'accepted').reduce((a, g) => a + g.amt, 0)), sec = r2((l.securities || []).reduce((a, s) => a + s.value, 0) * cfg.secPct / 100);
   const own = Math.min(f.free + 0, f.save), cover = r2(own + guar + sec), ratio = income > 0 ? r2(inst / income) : null, flags = [];
@@ -312,12 +331,13 @@ async function payoutCreate(env, c, cfg, m, kind, amt, asat, label, extra) {
   const wid = 'w_' + rnd(6), wd = { t: 'w', kind, mem: m.id, memName: m.name, memNo: m.no, amt, to: m.pay, via: '', ref: '', day: asat, at: Date.now(), status: 'pending', label, ...extra };
   return [insStmt(env, wid, wd)];
 }
-async function memberAct(env, act, b, w) {
+async function memberAct(env, act, b, w, internal) {
   need(isOfficer(w), 'Only the treasurer does this.');
   const cfg = await cfgOf(env), c = await load(env), asat = await today(env), m = c.by[str(b.mem, 40)]; if (!m || m.t !== 'm') fail('not_found', 'Member not found.');
+  if ((act === 'exit' || act === 'transfer') && finOf(c, m, asat, cfg).shareN > 0.004) bad('The member still holds shares. Refund or transfer them first (Back office, Shares).');
   if (act === 'withdraw') {
     if (!cfg.allowWithdraw) bad('Withdrawing savings is switched off in Setup.'); if (m.status !== 'active') bad('This member is not active.');
-    const amt = money(b.amt), f = finOf(c, m, asat, cfg); if (amt > f.free + 0.004) bad('The member can withdraw at most ' + f.free + ' (savings less loans, guarantees and the minimum kept).');
+    const amt = money(b.amt), f = finOf(c, m, asat, cfg); if (cfg.wdApprove > 0 && amt > cfg.wdApprove && !(internal && internal.approved)) bad('A withdrawal above KES ' + cfg.wdApprove + ' needs the manager’s approval. Send it as a request (Back office, Requests).'); if (amt > f.free + 0.004) bad('The member can withdraw at most ' + f.free + ' (savings less loans, guarantees and the minimum kept).');
     const stm = await payoutCreate(env, c, cfg, m, 'withdraw', amt, asat, 'Savings withdrawal', { by: nameOf(w) }); stm.push(insStmt(env, 'sv_' + rnd(6), { t: 'sv', mem: m.id, acct: 'main', day: asat, amt: -amt, kind: 'withdraw', month: '' }), bump(env, 'cm')); await env.DB.batch(stm); return { ok: true };
   }
   if (act === 'exit') {
@@ -383,7 +403,7 @@ async function payoutAct(env, b, w) {
 }
 async function expenseAdd(env, b, w) {
   need(isOfficer(w), 'Only the treasurer records expenses and bank transfers.');
-  const asat = await today(env), day = DAY.test(String(b.day || '')) ? b.day : asat; if (day > asat) bad('The date cannot be in the future.');
+  const asat = await today(env), day = DAY.test(String(b.day || '')) ? b.day : asat; if (day > asat) bad('The date cannot be in the future.'); if (((await cfgOf(env)).closedTo || '') >= day) bad('That date is in a closed period. Use today’s date.');
   const c = await load(env), pos = cashPos(c);
   if (b.kind === 'bank') {
     const from = VIAS.includes(b.from) ? b.from : '', to = VIAS.includes(b.to) ? b.to : ''; if (!from || !to || from === to) bad('Choose two different accounts.'); const amt = money(b.amt); if (amt > pos.ch[from] + 0.004) bad('The ' + from + ' balance is only ' + pos.ch[from] + '.');
@@ -441,7 +461,7 @@ async function matchU(env, b, w) {
   need(isOfficer(w), 'Only the treasurer matches payments.');
   const u = await get(env, str(b.id, 40)); if (!u || u.t !== 'u' || u.status !== 'open') bad('This payment is already matched.');
   const cfg = await cfgOf(env), c = await load(env), m = c.by[str(b.mem, 40)]; if (!m || m.status !== 'active') bad('Choose an active member.');
-  const p = await receive(env, { ...c }, cfg, { mem: m.id, amt: u.amt, via: 'mpesa', ref: 'U' + u.code, day: u.day, target: b.target || 'auto', src: 'mpesa', byName: 'M-Pesa (matched by ' + nameOf(w) + ')', note: 'Code ' + u.code, after: [put(env, u.id, { ...u, status: 'matched', mem: m.id, pay: '' })] }, w);
+  const p = await receive(env, { ...c }, cfg, { mem: m.id, amt: u.amt, via: u.via === 'bank' ? 'bank' : 'mpesa', ref: 'U' + u.code, day: u.day, target: b.target || 'auto', src: u.via === 'bank' ? 'bank' : 'mpesa', byName: (u.via === 'bank' ? 'Bank' : 'M-Pesa') + ' (matched by ' + nameOf(w) + ')', note: 'Code ' + u.code, after: [put(env, u.id, { ...u, status: 'matched', mem: m.id, pay: '' })] }, w);
   return { ok: true, no: p.no };
 }
 
@@ -449,10 +469,11 @@ async function matchU(env, b, w) {
 async function statement(env, b, who) {
   const cfg = await cfgOf(env), c = await load(env), asat = await today(env), m = c.by[str(b.mem, 40)]; if (!m) fail('not_found', 'Member not found.');
   const f = finOf(c, m, asat, cfg), sv = c.sv.filter((s) => s.mem === m.id).sort((a, x) => a.day.localeCompare(x.day) || (a.at || 0) - (x.at || 0));
-  return { member: m, fin: f, asat, cfg: { regFee: cfg.regFee, contrib: cfg.contrib, saveRate: cfg.saveRate }, savings: sv.filter((s) => s.acct === 'main'), special: c.sa.filter((a) => a.mem === m.id).map((a) => ({ ...a, bal: bal(c, m.id, a.id) })), dues: c.due.filter((d) => d.mem === m.id).sort((a, x) => x.month.localeCompare(a.month)).slice(0, 60), charges: c.chAll.filter((q) => q.mem === m.id).sort((a, x) => x.day.localeCompare(a.day)).slice(0, 100), pays: c.pay.filter((p) => p.mem === m.id).sort((a, x) => (x.at || 0) - (a.at || 0)).slice(0, 200), loans: c.loans.filter((l) => l.mem === m.id).sort((a, x) => (x.at || 0) - (a.at || 0)).map((l) => ({ ...l, stand: l.sched ? (() => { const s = loanStand(c, l, asat, cfg); return { rows: s.rows, balance: s.balance, dueNow: s.dueNow, prinLeft: s.prinLeft, intLeft: s.intLeft, daysLate: s.daysLate }; })() : null })), guaranteeing: c.loans.filter((l) => ['approved', 'disbursed'].includes(l.status) && (l.guarantors || []).some((g) => g.mem === m.id && g.status === 'accepted')).map((l) => ({ no: l.no, who: l.memName, amt: (l.guarantors.find((g) => g.mem === m.id) || {}).amt, status: l.status })) };
+  return { member: m, fin: f, asat, shares: c.shl.filter((q) => q.mem === m.id).sort((a, x) => a.day.localeCompare(x.day)), cfg: { regFee: cfg.regFee, contrib: cfg.contrib, saveRate: cfg.saveRate, shPrice: cfg.shPrice }, savings: sv.filter((s) => s.acct === 'main'), special: c.sa.filter((a) => a.mem === m.id).map((a) => ({ ...a, bal: bal(c, m.id, a.id) })), dues: c.due.filter((d) => d.mem === m.id).sort((a, x) => x.month.localeCompare(a.month)).slice(0, 60), charges: c.chAll.filter((q) => q.mem === m.id).sort((a, x) => x.day.localeCompare(a.day)).slice(0, 100), pays: c.pay.filter((p) => p.mem === m.id).sort((a, x) => (x.at || 0) - (a.at || 0)).slice(0, 200), loans: c.loans.filter((l) => l.mem === m.id).sort((a, x) => (x.at || 0) - (a.at || 0)).map((l) => ({ ...l, stand: l.sched ? (() => { const s = loanStand(c, l, asat, cfg); return { rows: s.rows, balance: s.balance, dueNow: s.dueNow, prinLeft: s.prinLeft, intLeft: s.intLeft, daysLate: s.daysLate }; })() : null })), guaranteeing: c.loans.filter((l) => ['approved', 'disbursed'].includes(l.status) && (l.guarantors || []).some((g) => g.mem === m.id && g.status === 'accepted')).map((l) => ({ no: l.no, who: l.memName, amt: (l.guarantors.find((g) => g.mem === m.id) || {}).amt, status: l.status })) };
 }
 const between = (f, t) => [DAY.test(String(f)) ? f : '0000-00-00', DAY.test(String(t)) ? t : '9999-99-99'];
 async function report(env, b, w) {
+  if (String(b.id || '').startsWith('sc_')) return saccoReport(env, b);
   const id = String(b.id || ''), [f, t] = between(b.from, b.to), cfg = await cfgOf(env), c = await load(env), asat = await today(env), mn = (i) => (c.by[i] || {}).name || '', no = (i) => (c.by[i] || {}).no || '';
   const act = c.mem.filter((m) => m.status !== 'exited');
   if (id === 'cm_members') return { cols: ['No', 'Name', 'ID no', 'Phone', 'Joined', 'Status', '#Monthly contribution', '#Savings', '#Loan balance', 'Payout'], rows: c.mem.sort((a, x) => a.no.localeCompare(x.no)).map((m) => { const q = finOf(c, m, asat, cfg); return [m.no, m.name, m.idno, m.phone, m.joined, m.status, m.contrib != null ? m.contrib : cfg.contrib, q.save, q.loanBal, m.pay.type + ' ' + m.pay.acc]; }) };
@@ -744,19 +765,20 @@ async function tillAct(env, act, b, w) {
    loans to members, member savings, wallets, payouts waiting) and what it has earned and spent (loan interest, fees, fines and penalties, interest and
    dividends paid, benefits, running costs, bad debts). The difference from what was last posted becomes a balanced journal dated that day. If an old entry
    is later reversed, the correction is posted on the day it is made. Anything the engine cannot explain goes to a visible “Chama suspense” account. */
-const CMACC = { cmLoans: ['1260', 'Loans to chama members', 'asset'], cmSavings: ['2500', 'Member savings held', 'liability'], cmWallet: ['2510', 'Member wallet accounts', 'liability'], cmPayable: ['2520', 'Payouts due to members', 'liability'], cmSusp: ['2590', 'Chama suspense (to be explained)', 'liability'], cmIntInc: ['4910', 'Loan interest from members', 'income'], cmFeeInc: ['4920', 'Chama fees, fines and penalties', 'income'], cmDivExp: ['5910', 'Interest and dividends paid to members', 'expense'], cmExp: ['5930', 'Chama running costs', 'expense'], cmBad: ['5940', 'Loans written off', 'expense'] };
+const CMACC = { cmLoans: ['1260', 'Loans to chama members', 'asset'], cmSavings: ['2500', 'Member savings held', 'liability'], cmWallet: ['2510', 'Member wallet accounts', 'liability'], cmPayable: ['2520', 'Payouts due to members', 'liability'], cmShares: ['3050', 'Member share capital', 'equity'], cmWht: ['2530', 'Withholding tax payable on dividends and interest', 'liability'], cmSusp: ['2590', 'Chama suspense (to be explained)', 'liability'], cmIntInc: ['4910', 'Loan interest from members', 'income'], cmFeeInc: ['4920', 'Chama fees, fines and penalties', 'income'], cmDivExp: ['5910', 'Interest and dividends paid to members', 'expense'], cmExp: ['5930', 'Chama running costs', 'expense'], cmBad: ['5940', 'Loans written off', 'expense'] };
 const CMKEYS = ['cash', 'mpesa', 'bank', ...Object.keys(CMACC)];
 function loanRatio(l) { const sc = l.sched || [], pr = sc.reduce((a, r) => a + (r.prin || 0), 0), it = sc.reduce((a, r) => a + (r.int || 0), 0); return pr + it > 0 ? pr / (pr + it) : 1; }
 function cmTarget(c, D) {
   const T = {}; CMKEYS.forEach((k) => (T[k] = 0)); const chn = (v) => (v === 'cheque' ? 'bank' : v === 'mpesa' || v === 'bank' ? v : 'cash');
   for (const p of c.pay) if (live(p) && p.day <= D) { T[chn(p.via)] += p.amt; for (const a of p.alloc || []) if (a.k === 'charge' || a.k === 'reg') T.cmFeeInc -= a.amt; }
-  for (const s of c.sv) if (s.day <= D) { if (s.acct === 'wallet') T.cmWallet -= s.amt; else T.cmSavings -= s.amt; if (s.kind === 'interest' || s.kind === 'dividend') T.cmDivExp += s.amt; }
+  for (const s of c.sv) if (s.day <= D) { if (s.acct === 'wallet') T.cmWallet -= s.amt; else T.cmSavings -= s.amt; if (s.kind === 'interest' || s.kind === 'dividend') T.cmDivExp += s.amt; if (s.wht) { T.cmDivExp += s.wht; T.cmWht -= s.wht; } }
+  for (const s of c.shl) if (s.day <= D) { T.cmShares -= s.amt; if (s.kind === 'bonus') { T.cmDivExp += s.amt + (s.wht || 0); T.cmWht -= s.wht || 0; } }
   for (const x of c.w) {
     if (x.internal || x.day > D) continue; const paid = x.status === 'paid' && (x.paidDay || x.day) <= D;
     if (paid) T[chn(x.via)] -= x.amt; else T.cmPayable -= x.amt;
-    if (x.kind === 'dividend') T.cmDivExp += x.amt;
+    if (x.kind === 'dividend') { T.cmDivExp += x.amt + (x.wht || 0); T.cmWht -= x.wht || 0; }
   }
-  for (const x of c.x) if (x.day <= D) { if (x.kind === 'expense') { T[chn(x.via)] -= x.amt; T.cmExp += x.amt; } else { T[chn(x.from)] -= x.amt; T[chn(x.to)] += x.amt; } }
+  for (const x of c.x) if (x.day <= D) { if (x.kind === 'expense') { T[chn(x.via)] -= x.amt; T.cmExp += x.amt; } else if (x.kind === 'whtpay') { T[chn(x.via)] -= x.amt; T.cmWht += x.amt; } else { T[chn(x.from)] -= x.amt; T[chn(x.to)] += x.amt; } }
   for (const l of c.loans) {
     if (!l.disb || l.disb.day > D || !['disbursed', 'cleared', 'writtenoff'].includes(l.status)) continue; const P = l.principal || l.amtOk || 0, ratio = loanRatio(l), wo = l.status === 'writtenoff' ? l.woDay : '';
     T.cmLoans += P; T.cmFeeInc -= l.disb.fee || 0;
@@ -811,11 +833,11 @@ export async function chamaRoute(req, env, path, b, who) {
 async function chamaRoute0(req, env, path, b, who) {
   needMod(env, 'chama');
   if (!who || who.lvl < 1) fail('unauthenticated', 'Sign in first.');
-  need(isOfficer(who) || isCommittee(who) || isTeller(who), 'You have no chama rights.');
+  const isMgr = hasRight(who, 'saccomgr'); need(isOfficer(who) || isCommittee(who) || isTeller(who) || isMgr, 'You have no chama rights.');
   const act = path.replace(/^\/api\/chama\//, ''), origin = new URL(req.url).origin;
-  if (!isOfficer(who) && !isCommittee(who)) need(['cfg', 'members', 'stmt', 'wallets', 'tl-open', 'tl-state', 'tl-tx', 'tl-close'].includes(act), 'Tellers can only use the counter.');
+  if (!isOfficer(who) && !isCommittee(who)) need(['cfg', 'members', 'stmt', 'wallets', 'tl-open', 'tl-state', 'tl-tx', 'tl-close', ...(isMgr ? ['dash', 'loans', 'report', 'post-state', 'payments', 'payouts', 'expenses', 'dividends', 'meetings'] : [])].includes(act), 'Tellers can only use the counter.');
   switch (act) {
-    case 'cfg': { const cfg = await cfgOf(env); return J({ cfg: { ...cfg, c2bToken: isOfficer(who) ? cfg.c2bToken : '' }, me: { teller: isTeller(who), officer: isOfficer(who), committee: isCommittee(who), id: who.id || '' }, c2bUrl: cfg.c2bToken && isOfficer(who) ? origin + '/api/chama/c2b/' + env.T + '/' + cfg.c2bToken : '', stkReady: !!(env.MPESA_CONSUMER_KEY && env.MPESA_CONSUMER_SECRET && env.MPESA_PASSKEY && env.MPESA_SHORTCODE), asat: await today(env) }); }
+    case 'cfg': { const cfg = await cfgOf(env); return J({ cfg: { ...cfg, c2bToken: isOfficer(who) ? cfg.c2bToken : '' }, me: { tb: hasRight(who, 'tbleader'), mgr: isMgr, teller: isTeller(who), officer: isOfficer(who), committee: isCommittee(who), id: who.id || '' }, c2bUrl: cfg.c2bToken && isOfficer(who) ? origin + '/api/chama/c2b/' + env.T + '/' + cfg.c2bToken : '', stkReady: !!(env.MPESA_CONSUMER_KEY && env.MPESA_CONSUMER_SECRET && env.MPESA_PASSKEY && env.MPESA_SHORTCODE), asat: await today(env) }); }
     case 'cfg-save': { need(isOfficer(who), 'Only the treasurer changes setup.'); const old = (await getDoc(env, 'cm/cfg')) || {}; await env.DB.batch([put(env, 'cfg', cfgClean(b.data || {}, old)), bump(env, 'cm')]); return J({ ok: true }); }
     case 'token': { need(isOfficer(who), 'Only the treasurer makes the key.'); const old = (await getDoc(env, 'cm/cfg')) || {}, t = rnd(16) + rnd(16); await env.DB.batch([put(env, 'cfg', { ...DEF, ...old, t: 'cfg', c2bToken: t }), bump(env, 'cm')]); return J({ ok: true, url: origin + '/api/chama/c2b/' + env.T + '/' + t }); }
     case 'dash': return J(await dash(env, who));
@@ -866,3 +888,6 @@ async function chamaRoute0(req, env, path, b, who) {
     default: fail('not_found', 'Unknown action.');
   }
 }
+
+/* the SACCO layer (src/sacco.js) works on the same records, through these */
+export const CM = { darajaToken, load, receive, cfgOf, finOf, bal, payoutCreate, insStmt, put, get, all, today, need, isOfficer, isCommittee, nameOf, loanStand, memberAct, addMembers, cashPos, between, money, live, locksOf, isOpen, DAY };

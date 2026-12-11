@@ -22,6 +22,10 @@ import { fuelRoute } from './fuel.js';
 import { rentRoute, rentHook } from './rental.js';
 import { hotelRoute } from './hotel.js';
 import { bizRoute } from './biz.js';
+import { dataRoute, exportBackup } from './dataops.js';
+import { saccoRoute } from './sacco.js';
+import { tbRoute } from './tbank.js';
+import { payRoute, payHook } from './payments.js';
 import { syncRoute } from './sync.js';
 import { smsRoute } from './sms.js';
 import { setEdition, hasRight, TENANT_SQL, modsOf, hasMod, needMod, throttle, clearThrottle, COLS, COOKIE, SESSION_MS, SKEW_MS, MAX_DOC, enc, J, STATUS, Err, fail, hex, rnd, same, hashPw, makeCred, checkCred, pwFp, secret, hmac, b64, unb64, cookieFor, clearCookie, tenantState, readSess, docPath, getDoc, bump, putStmt, sized, ROLE_LEVEL, levelOf } from './lib.js';
@@ -466,13 +470,7 @@ export default {
       if (req.method === 'GET' && path === '/api/kiosk/status') return await kioskRoute(req, env, path, {});
       if (req.method !== 'POST' && !(req.method === 'GET' && (path === '/api/export' || path === '/api/kiosk/me'))) return J({ error: 'Method not allowed' }, 405);
       if (req.method === 'POST' && !(req.headers.get('content-type') || '').includes('application/json')) return J({ error: 'JSON required' }, 415);
-      if (path === '/api/export') {
-        const who = await levelOf(env, await readSess(req, env));
-        if (who.lvl < 3) fail(who.lvl ? 'permission_denied' : 'unauthenticated', 'Backups are for HR and administrators.');
-        const r = await env.DB.prepare('SELECT col,id,data FROM docs WHERE tn=?').bind(env.T).all(), collections = {};
-        r.results.forEach((x) => { if ((x.col === 'settings' && x.id === 'dev') || ['kiosk', 'stations', 'photos'].includes(x.col)) return; (collections[x.col] = collections[x.col] || {})[x.id] = JSON.parse(x.data) });
-        return J({ collections });
-      }
+      if (path === '/api/export') return J(await exportBackup(env, await levelOf(env, await readSess(req, env)), url.searchParams.get('scope')));
       const body = await req.json().catch(() => ({}));
       if (path === '/api/brand') {
         const who = await levelOf(env, await readSess(req, env));
@@ -501,9 +499,13 @@ export default {
         await env.DB.prepare('UPDATE tenants SET brand=?, updated=? WHERE slug=?').bind(JSON.stringify(nb), Date.now(), env.T).run();
         return J({ ok: true, brand: nb });
       }
+      if (path.startsWith('/api/data/')) return await dataRoute(env, path, body, await levelOf(env, await readSess(req, env)));
       if (path.startsWith('/api/sms/')) return await smsRoute(req, env, path, body, await levelOf(env, await readSess(req, env)), ten);
       if (path.startsWith('/api/sync/')) return J(await syncRoute(req, env, path, body));
       if (path.startsWith('/api/vote/')) return await voteRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
+      const pk = path.match(/^\/api\/chama\/(bank|b2c|bal)\/[a-z0-9-]+\/([A-Za-z0-9]+)(?:\/(result|timeout))?$/);
+      if (pk && req.method === 'POST') return await payHook(env, pk[1], pk[2], pk[3] || '', body, req);
+      if (path.startsWith('/api/pay/')) return await payRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
       const hk = path.match(/^\/api\/chama\/(c2b|stk)\/[a-z0-9-]+\/([A-Za-z0-9]+)(?:\/(validation|confirmation))?$/);
       if (hk && req.method === 'POST') return await chamaHook(env, hk[1], hk[2], hk[3] || '', body);
       const rk = path.match(/^\/api\/rent\/pay\/[a-z0-9-]+\/([A-Za-z0-9]+)$/);
@@ -513,6 +515,8 @@ export default {
       if (path.startsWith('/api/rent/')) return await rentRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
       if (path.startsWith('/api/fuel/')) return await fuelRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
       if (path.startsWith('/api/market/')) return await marketRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
+      if (path.startsWith('/api/tb/')) return await tbRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
+      if (path.startsWith('/api/sacco/')) return await saccoRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
       if (path.startsWith('/api/chama/')) return await chamaRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
       if (path.startsWith('/api/lev/')) return await levRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));
       if (path.startsWith('/api/adm/')) return await admRoute(req, env, path, body, await levelOf(env, await readSess(req, env)));

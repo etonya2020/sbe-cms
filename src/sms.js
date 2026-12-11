@@ -70,6 +70,15 @@ async function viaPhone(c, nums, msg) {
   return out;
 }
 
+// Used by the chama (receipts, reminders): sends one message to a list of numbers. Never throws; says plainly when SMS is not set up.
+export async function sendSms(env, phones, msg) {
+  try {
+    const c = await loadCfg(env); if (!c.provider || c.provider === 'none') return { ok: false, sent: 0, err: 'SMS is not set up. An administrator must open SMS, Setup.' };
+    const nums = [...new Set(phones.map((p) => normPhone(p, c.cc || '254')).filter(Boolean))]; if (!nums.length) return { ok: false, sent: 0, err: 'No valid phone numbers.' };
+    const out = c.provider === 'at' ? await viaAT(c, nums, msg) : await viaPhone(c, nums, msg), good = Object.values(out).filter((x) => x.ok).length; return { ok: good > 0, sent: good, failed: nums.length - good };
+  } catch (e) { return { ok: false, sent: 0, err: (e && e.message) || 'Could not send.' }; }
+}
+
 export async function smsRoute(req, env, path, body, who, ten) {
   const mods = ten && ten.pkg ? (() => { try { return JSON.parse(ten.pkg).mods; } catch { return null; } })() : null;
   if (Array.isArray(mods) && !mods.includes('sms')) fail('permission_denied', 'The Bulk SMS package is not switched on for this organisation.');

@@ -183,6 +183,8 @@ export const RIGHTS = [
   { id: 'chama', name: 'Chama treasurer', desc: 'Register members, receive contributions and loan repayments, run monthly interest and penalties, disburse loans, record payouts and expenses' },
   { id: 'chamacom', name: 'Chama loans committee', desc: 'Assess loan applications, add guarantors and securities, approve or decline loans' },
   { id: 'chamateller', name: 'Chama teller', desc: 'Open a till with a float, take cash deposits and loan repayments, pay cash withdrawals from member wallets, count the till at the close' },
+  { id: 'saccomgr', name: 'SACCO manager', desc: 'Approve refunds, share transfers and large withdrawals sent by the officer, approve dividends, pay tax over, close a period' },
+  { id: 'tbleader', name: 'Table banking leader', desc: 'Run the table banking groups you are named leader of: meetings, shares, loans, kitty and share-out' },
   { id: 'elections', name: 'Elections officer', desc: 'Set up elections, enter and vet nominations, open and close voting, count and announce results' },
 ];
 export const RIGHT_IDS = RIGHTS.map((r) => r.id);

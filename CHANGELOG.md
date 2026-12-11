@@ -2,6 +2,23 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. Bump `version` in `package.json` for every release and add a line here.
 
+## 1.6.0 — Table banking, M-Pesa payouts, banks, reminders
+
+- Table banking groups inside the chama/SACCO: leaders per group, meetings with attendance and automatic fines, shares, social fund, loans with flat monthly interest and rollover, merry-go-round kitty, cash count at the close, void with reason, share-out with profit by shares less what is owed. New right: Table banking leader. Not posted to Accounts.
+- M-Pesa: payouts (B2C) with a per-payment and a daily limit, one attempt per payout, lost answers kept as "unknown" and never re-sent; paybill/till link registration; balance query; RSA credential built in (no certificate tool needed).
+- Banks: notification address for KCB (Buni IPN fields) and any bank with similar fields, kept raw; optional automatic credit marked unverified; CSV statement import verifies, posts or queues, never credits twice; optional address allow-list.
+- SMS reminders for overdue loans (reviewed before sending, one a day per member) and receipt SMS; warning when no backup in 7 days; backups are now logged.
+- Not tested against live Safaricom, KCB or Co-operative Bank. Co-operative Bank has no public notification format; its messages are read by field-name guessing and the statement import is the safe route.
+
+## 1.5.0 — SACCO: shares, front and back office, dividends, backup and fresh start
+
+- Share capital: price, minimum and most shares; bought only through receipts; share register, equity by member, certificate, refund and transfer through requests approved by a different person; shares count towards the loan limit if chosen.
+- Front office: one-form member registration with KYC and next of kin, automatic first-payment split (fee, minimum shares, savings), member view, sequential receipt numbers, member numbers from 0001.
+- Back office: SACCO manager right, approval of large withdrawals, dividends and interest on deposits on time-weighted averages with withholding tax (prepare, approve, post once), tax-paid-over record, closing a period (administrator-only reopen, logged), provisioning, daily summary, KYC register.
+- Accounts: share capital (3050) and tax payable (2530) post automatically; no suspense.
+- Data tools: full business or complete backup, restore by merge or replace in small parts, clear trial data by module (keeps setup, staff and chart), numbering restarts from 0001, all logged.
+- Not built: posting of loan-loss provisions to Accounts; pushing backups to online storage by itself (the file is downloaded and kept by the owner).
+
 ## 1.4.1 — Cafe lock cannot be stopped by customers
 
 - Replaced the lock script with `tools/install-station.ps1`: one-time install per computer; the helper runs as SYSTEM from a protected folder, key stored encrypted for the machine, disconnects the session (programs kept) when no session is open or the connection is lost. Not tested on real Windows here.
