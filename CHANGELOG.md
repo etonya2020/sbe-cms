@@ -2,6 +2,13 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. Bump `version` in `package.json` for every release and add a line here.
 
+## 1.6.1 — Install with the organisation's own icon; the developer mark turns like a globe
+
+- The developer icon files (32, 180, 512) were missing from this project's public/platform folder; they are back, so install, the tab icon and the fallback icon work.
+- The page is now sent with the organisation's own icon, home-screen icon and install link already in place (when a logo has been saved in Setup), so "Install" and "Add to home screen" use their logo. Without a logo the developer icon is used.
+- The developer mark before the system name keeps its picture and now turns round like the earth instead of orbiting.
+- Install description no longer says "school".
+
 ## 1.6.0 — Table banking, M-Pesa payouts, banks, reminders
 
 - Table banking groups inside the chama/SACCO: leaders per group, meetings with attendance and automatic fines, shares, social fund, loans with flat monthly interest and rollover, merry-go-round kitty, cash count at the close, void with reason, share-out with profit by shares less what is owed. New right: Table banking leader. Not posted to Accounts.

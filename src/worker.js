@@ -436,8 +436,19 @@ async function pwaRoute(req, env, path, ten, url) {
   const br = parseJson(ten.brand), pathBased = /^\/c\//.test(String(req.headers.get('referer') ? new URL(req.headers.get('referer')).pathname : '')) || !!c, start = pathBased ? '/c/' + ten.slug + '/' : '/';
   const icons = ic ? [{ src: '/api/icon' + q + '&s=192', sizes: '192x192', type: ic.i192 ? ic.i192.ct : 'image/png', purpose: 'any' }, { src: '/api/icon' + q + '&s=512', sizes: '512x512', type: ic.i512 ? ic.i512.ct : 'image/png', purpose: 'any' }]
     : [{ src: '/platform/dev-icon-180.png', sizes: '180x180', type: 'image/png' }, { src: '/platform/dev-icon-512.png', sizes: '512x512', type: 'image/png' }];
-  const m = { id: start, name: ten.name, short_name: String(ten.name).slice(0, 12), description: 'Staff attendance, leave and school management for ' + ten.name, start_url: start, scope: start, display: 'standalone', background_color: '#FFFFFF', theme_color: /^#[0-9a-fA-F]{6}$/.test(br.accent || '') ? br.accent : '#0B2A5B', icons };
+  const m = { id: start, name: ten.name, short_name: String(ten.name).slice(0, 12), description: ten.name + ' — business, chama and staff management', start_url: start, scope: start, display: 'standalone', background_color: '#FFFFFF', theme_color: /^#[0-9a-fA-F]{6}$/.test(br.accent || '') ? br.accent : '#0B2A5B', icons };
   return new Response(JSON.stringify(m), { headers: { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=300' } });
+}
+
+/* The page itself carries the organisation's own icon and install link from the first byte, so "Add to home screen" and "Install" pick up their logo even before the page's script has run. */
+async function brandedPage(env, req, res, slug) {
+  try {
+    if (typeof HTMLRewriter === 'undefined' || !slug || !res.ok || !/text\/html/.test(res.headers.get('content-type') || '')) return res;
+    const row = await env.DB.prepare('SELECT v FROM meta WHERE k=?').bind('icon|' + slug).first(), q = '?c=' + encodeURIComponent(slug);
+    let rw = new HTMLRewriter().on('link[rel=manifest]', { element(e) { e.setAttribute('href', '/api/manifest' + q); } });
+    if (row) rw = rw.on('link[rel=icon]', { element(e) { e.setAttribute('href', '/api/icon' + q + '&s=64'); e.removeAttribute('type'); } }).on('link[rel=apple-touch-icon]', { element(e) { e.setAttribute('href', '/api/icon' + q + '&s=180'); } });
+    return rw.transform(res);
+  } catch { return res; }
 }
 
 /* ---------- router ---------- */
@@ -446,8 +457,8 @@ export default {
     setEdition(env);
     const url = new URL(req.url), path = url.pathname;
     if (path.startsWith('/api/platform/')) return platformRoute(req, env, path);
-    if (path.startsWith('/c/')) return env.ASSETS ? env.ASSETS.fetch(new Request(new URL('/', req.url), req)) : new Response('Not found', { status: 404 });  // the app, for any organisation
-    if (!path.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : new Response('Not found', { status: 404 });
+    if (path.startsWith('/c/')) { if (!env.ASSETS) return new Response('Not found', { status: 404 }); const sl = (path.match(/^\/c\/([a-z0-9-]+)/) || [])[1]; return brandedPage(env, req, await env.ASSETS.fetch(new Request(new URL('/', req.url), req)), sl); }  // the app, for any organisation
+    if (!path.startsWith('/api/')) { if (!env.ASSETS) return new Response('Not found', { status: 404 }); const res = await env.ASSETS.fetch(req); if (path !== '/' && path !== '/index.html') return res; let sl = ''; try { const t = await resolveTenant(req, env); sl = (t && t.slug) || ''; } catch { sl = ''; } return brandedPage(env, req, res, sl); }
     try {
       const ten = await resolveTenant(req, env);
       if (path === '/api/tenant') {
