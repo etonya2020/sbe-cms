@@ -80,7 +80,7 @@ function pdfLogo(doc,x,y,maxW,maxH,anchor){
   try{doc.addImage(b.logo,/^data:image\/png/.test(b.logo)?'PNG':'JPEG',x0,y,w,h)}catch(e){return [0,0]}
   return [w,h];
 }
-var ORBIT='<span class="orbit" aria-hidden="true"><i><img src="/platform/dev-icon-32.png" alt=""></i></span>';
+var ORBIT='<span class="orbit" aria-hidden="true"><i></i></span>';
 function logoTag(cls){var b=curBrand();return b.logo?'<img class="orglogo '+(cls||'')+'" src="'+b.logo+'" alt="">':''}
 /* read a picture the person chose, shrink it and return a small PNG or JPEG as text */
 function logoFromFile(file){

@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B2A5B"><link rel="icon" href="/platform/dev-icon-32.png" type="image/png"><link rel="apple-touch-icon" href="/platform/dev-icon-180.png"><link rel="manifest" href="/api/manifest"><script>(function(){var m=location.pathname.split('/');if(m[1]==='c'&&m[2]){var l=document.querySelector('link[rel=manifest]');if(l)l.href='/api/manifest?c='+m[2]}window.addEventListener('load',function(){try{if(navigator.serviceWorker)navigator.serviceWorker.register('/sw.js').catch(function(){})}catch(e){}})})()</script><meta name="app-version" content="1.6.0"><style>html,body{margin:0}</style>
-<title>Small Business Enterprise and Chama Management System V1.6.0</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B2A5B"><link rel="icon" href="/platform/dev-icon-32.png" type="image/png"><link rel="apple-touch-icon" href="/platform/dev-icon-180.png"><link rel="manifest" href="/api/manifest"><script>(function(){var m=location.pathname.split('/');if(m[1]==='c'&&m[2]){var l=document.querySelector('link[rel=manifest]');if(l)l.href='/api/manifest?c='+m[2]}window.addEventListener('load',function(){try{if(navigator.serviceWorker)navigator.serviceWorker.register('/sw.js').catch(function(){})}catch(e){}})})()</script><meta name="app-version" content="1.6.1"><style>html,body{margin:0}</style>
+<title>Small Business Enterprise and Chama Management System V1.6.1</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
 /* Layout: sign-in screen, then a left module rail with the working area beside it (rail becomes a scrolling strip on phones). The clock portal is the expressive screen: a dark clock face next to the punch controls. */
@@ -212,7 +212,7 @@ label.f small{font-weight:400;color:var(--ink2)}
 .orglogo.slipl{max-width:140px;max-height:56px;margin:0 0 4px}.orglogo.pvl{max-width:150px;max-height:56px;margin:0 auto 6px}.orglogo.badge{max-width:40mm;max-height:14mm;margin:0 auto 1mm;background:#fff;border-radius:1mm;padding:.5mm}
 .themes{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.theme{cursor:pointer;border:2px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:0;overflow:hidden;font:600 12px var(--body,inherit);min-width:104px}
 .theme i{display:block;height:22px}.theme i b{display:block;height:6px;margin-top:16px}.theme span{display:block;padding:4px 6px}.theme[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
-.orbit{display:inline-block;position:relative;width:30px;height:30px;vertical-align:middle;margin-right:8px;flex:none}.orbit:before{content:'';position:absolute;inset:4px;border:1px dashed var(--gold,#B8860B);border-radius:50%;opacity:.6}.orbit:after{content:'';position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--gold,#B8860B)}.orbit i{position:absolute;inset:0;animation:orb 4s linear infinite}.orbit i img{position:absolute;left:50%;top:0;width:14px;height:14px;margin-left:-7px;border-radius:50%;animation:orbc 4s linear infinite}@keyframes orb{to{transform:rotate(360deg)}}@keyframes orbc{to{transform:rotate(-360deg)}}@media (prefers-reduced-motion:reduce){.orbit i,.orbit i img{animation:none}}@media print{.orbit{display:none}}
+.orbit{display:inline-block;position:relative;width:30px;height:30px;vertical-align:middle;margin-right:8px;flex:none;border-radius:50%;overflow:hidden;background:url(/platform/dev-icon-180.png) 0 0/30px 30px repeat-x;animation:globe 8s linear infinite;box-shadow:0 0 0 1px rgba(0,0,0,.18)}.orbit:after{content:'';position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 34% 30%,rgba(255,255,255,.4),rgba(255,255,255,0) 42%),radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 55%,rgba(0,0,0,.42) 100%)}.orbit i{display:none}@keyframes globe{to{background-position:-30px 0}}@media (prefers-reduced-motion:reduce){.orbit{animation:none}}@media print{.orbit{display:none}}
 .logobox{display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap}.logoprev{min-width:140px;min-height:70px;border:1px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;padding:8px;color:var(--ink2);font-size:12px;background:#fff}
 .logoprev img{max-width:200px;max-height:80px}
 .kfacev{display:block;width:100%;max-width:320px;aspect-ratio:4/3;object-fit:cover;border-radius:10px;background:#000;margin:8px auto;transform:scaleX(-1)}.faceenrol{display:grid;gap:8px;justify-items:center;text-align:center}
@@ -371,16 +371,16 @@ th{border-bottom:var(--bw) solid var(--bc-head)}
 <div id="kiosk" class="kiosk" hidden></div>
 <div id="shell" class="shell" hidden>
   <aside class="side">
-    <div class="brand"><img id="orgLogo" class="orglogo side" alt="" hidden><b><span class="orbit" aria-hidden="true"><i><img src="/platform/dev-icon-32.png" alt=""></i></span>Small Business Enterprise and Chama Management System <i class="ver">V1.6.0</i></b><span id="orgName">Your Organisation</span><em id="orgMotto" hidden style="font-size:12px;color:var(--ink2)"></em></div>
+    <div class="brand"><img id="orgLogo" class="orglogo side" alt="" hidden><b><span class="orbit" aria-hidden="true"><i></i></span>Small Business Enterprise and Chama Management System <i class="ver">V1.6.1</i></b><span id="orgName">Your Organisation</span><em id="orgMotto" hidden style="font-size:12px;color:var(--ink2)"></em></div>
     <nav class="nav" id="nav" aria-label="Modules"></nav>
     <div class="me" id="me"></div>
   </aside>
   <main id="main"></main>
 </div>
-<div id="boot" class="login"><div class="card"><h1>Small Business Enterprise and Chama Management System V1.6.0</h1><p>Loading…</p></div></div>
+<div id="boot" class="login"><div class="card"><h1>Small Business Enterprise and Chama Management System V1.6.1</h1><p>Loading…</p></div></div>
 <div id="modal" hidden></div>
 <div id="printsheet"></div>
-<footer class="devfoot"><b>Small Business Enterprise and Chama Management System V1.6.0</b> &nbsp;|&nbsp; <b>Developed by:</b> ettylinks.dev@gmail.com &nbsp;|&nbsp; <b>Contact:</b> +254786317916 / +254726960303</footer>
+<footer class="devfoot"><b>Small Business Enterprise and Chama Management System V1.6.1</b> &nbsp;|&nbsp; <b>Developed by:</b> ettylinks.dev@gmail.com &nbsp;|&nbsp; <b>Contact:</b> +254786317916 / +254726960303</footer>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/shim.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -468,7 +468,7 @@ function pdfLogo(doc,x,y,maxW,maxH,anchor){
   try{doc.addImage(b.logo,/^data:image\/png/.test(b.logo)?'PNG':'JPEG',x0,y,w,h)}catch(e){return [0,0]}
   return [w,h];
 }
-var ORBIT='<span class="orbit" aria-hidden="true"><i><img src="/platform/dev-icon-32.png" alt=""></i></span>';
+var ORBIT='<span class="orbit" aria-hidden="true"><i></i></span>';
 function logoTag(cls){var b=curBrand();return b.logo?'<img class="orglogo '+(cls||'')+'" src="'+b.logo+'" alt="">':''}
 /* read a picture the person chose, shrink it and return a small PNG or JPEG as text */
 function logoFromFile(file){
@@ -903,7 +903,7 @@ async function srvAuth(op,body){
 var canEditPage=function(){try{return !!(uCap&&uCap.canEdit&&uCap.canEdit())}catch(e){return false}};
 var isOwner=function(){try{return !!(uCap&&uCap.isOwner&&uCap.isOwner())}catch(e){return false}};
 function loginHtml(){
-  var m=ui.loginMode,brand='<div>'+logoTag('login')+'<h1>'+ORBIT+'Small Business Enterprise and Chama Management System V1.6.0</h1><p>'+esc(S.cfg.org)+'</p>'+(curBrand().motto?'<p><em>'+esc(curBrand().motto)+'</em></p>':'')+'</div>',err='<div class="err" id="loginErr" role="alert"></div>';
+  var m=ui.loginMode,brand='<div>'+logoTag('login')+'<h1>'+ORBIT+'Small Business Enterprise and Chama Management System V1.6.1</h1><p>'+esc(S.cfg.org)+'</p>'+(curBrand().motto?'<p><em>'+esc(curBrand().motto)+'</em></p>':'')+'</div>',err='<div class="err" id="loginErr" role="alert"></div>';
   if(m==='act')return brand+'<form class="card" id="actForm"><h2>Activate your account</h2><p>Use the username HR gave you and your staff number to choose a password.</p><label class="f">Username<input id="a_user" name="user" autocomplete="username" required></label><label class="f">Staff number<input id="a_code" name="code" required></label><label class="f">New password<small>At least 6 characters</small><input id="a_pw" name="pw" type="password" autocomplete="new-password" required minlength="6"></label><label class="f">Repeat password<input id="a_pw2" name="pw2" type="password" autocomplete="new-password" required></label>'+err+'<button class="btn primary" type="submit">Activate and sign in</button><button type="button" class="linkbtn" data-act="lmode" data-v="in">Back to sign in</button></form>';
   if(m==='devsetup'||m==='devreset')return brand+'<form class="card" id="devForm"><h2>'+(m==='devsetup'?'Create the developer password':'Reset the developer password')+'</h2><p>The developer account controls System setup. Keep this password safe. Sign in with the username <b>developer</b>.</p><label class="f">New password<small>At least 8 characters</small><input id="d_pw" name="pw" type="password" autocomplete="new-password" required minlength="8"></label>'+'<label class="f">Repeat password<input id="d_pw2" name="pw2" type="password" autocomplete="new-password" required></label>'+err+'<button class="btn primary" type="submit">Save password</button><button type="button" class="linkbtn" data-act="lmode" data-v="in">Back to sign in</button></form>';
   if(m==='forgot')return brand+'<form class="card" id="forgotForm"><h2>Forgot your password?</h2><p>Enter your username. Your request goes to HR and the System Administrator, who will give you a temporary password. Sign in with it and choose your own.</p><label class="f">Username<input id="f_user" name="user" autocomplete="username" required autocapitalize="none"></label>'+err+'<button class="btn primary" type="submit">Send request to HR</button><button type="button" class="linkbtn" data-act="lmode" data-v="in">Back to sign in</button></form>';
@@ -1238,7 +1238,7 @@ function kPad(){
 function renderKiosk(){
   var el=$('#kiosk');if(!el||el.hidden)return;
   var k=ui.k,c=kcfg(),st=k.status||{},org=esc(S.cfg.org||st.org||''),links='<nav class="klinks"><button class="linkbtn" data-act="lmode" data-v="in">Staff and administrator sign-in</button>'+(hasMod('school')?'<a class="linkbtn" href="'+esc(scPortalUrl())+'">Students and parents</a>':'')+(hasMod('elections')?'<a class="linkbtn" href="'+esc(vtPublicUrl())+'">Vote in an election</a>':'')+'</nav>';
-  var head='<header class="khead"><div>'+logoTag('kiosk')+'<b>'+org+'</b><span>'+ORBIT+(curBrand().motto?esc(curBrand().motto)+' · ':'Small Business Enterprise and Chama Management System ')+'V1.6.0</span></div>'+links+'</header>';
+  var head='<header class="khead"><div>'+logoTag('kiosk')+'<b>'+org+'</b><span>'+ORBIT+(curBrand().motto?esc(curBrand().motto)+' · ':'Small Business Enterprise and Chama Management System ')+'V1.6.1</span></div>'+links+'</header>';
   var clock='<div class="kclock"><div id="kclock">--:--:--</div><div id="kdate"></div></div>';
   var body='';
   if(!k.status){body='<div class="kcard"><p>Loading…</p></div>'}
@@ -9195,7 +9195,7 @@ async function boot(){
   try{if(cl&&cl.use)uCap=await cl.use('user')}catch(e){}
   if(SRV&&!window.__stkMe)window.__stkMe=window.__stkMe||null;
   try{if(cl&&cl.use)db=await cl.use('db')}catch(e){}
-  if(!db){$('#boot').innerHTML='<div class="card"><h1>Small Business Enterprise and Chama Management System V1.6.0</h1><p>This system keeps its records in a shared data store. The server could not be reached. Check your connection and reload.</p></div>';return}
+  if(!db){$('#boot').innerHTML='<div class="card"><h1>Small Business Enterprise and Chama Management System V1.6.1</h1><p>This system keeps its records in a shared data store. The server could not be reached. Check your connection and reload.</p></div>';return}
   subscribeBase();
   setInterval(tick,1000);
   setInterval(function(){if(sess&&Date.now()-lastAct>S.cfg.idleMin*60000)logout('You were signed out after '+S.cfg.idleMin+' minutes of inactivity.')},15000);
